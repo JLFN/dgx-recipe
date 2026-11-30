@@ -1,0 +1,205 @@
+recipe_version: "4"
+name: gemma4-26b-a4b-hvq
+description: "Gemma-4 26B A4B hVQ on the DGX Spark: one release DIRECTORY of three GGUF parts (7.29 GiB), served by the ds4-dfm-rs Rust host at the model's native 262,144-token context. 30 layers, 25 sliding-window-1024 and 5 full-attention GQA; 128 routed experts per layer with a 13-bit hVQ index into a shared E4M3 codebook and an 8-bit GVR8 residual plane; attention and dense gate/up Q4_K, dense down Q8_0, the tied token table BF16. The launcher chooses 128K or 256K, BF16 or E4M3 full-layer rows, and keeps disk-KV checkpoints. MTP draft 2 runs on the serial lane. Measured here: 2K-128K BF16 1,540.02 / 44.30, 2K-128K FP8 1,354.26 / 44.06, 2K-16K FP8 1,554.92 / 52.80, and the native 262,144 frontier prefills at 929.37 tok/s."
+model: /mnt/models/gemma-4-26b-a4b-hvq-gguf
+# A release DIRECTORY. release.json names the three GGUF parts, the engine
+# reads every filename from the directory, and it refuses an undeclared GGUF.
+model_layout: release-directory
+runtime: ds4-cuda
+engine_repo: https://github.com/Baekpica/ds4-dfm-rs
+engine_version: "main; merged ca18420d on the reference box; Gemma-4 support from PR #141, the hVQ recipe and 262K record from the submission branch"
+build: make cuda-spark
+context: 262144
+
+env:
+  DS4_CUDA_COPY_MODEL: "1"
+  DS4_GEMMA4_FULL_KV: "bf16"     # the launcher writes it from --kv
+  DS4_GEMMA4_PREFILL_CHUNK: "2048"
+  DS4_GEMMA4_Q8_DOWN_TOK: "32"
+  DS4_GEMMA4_DRAFTER_DEVICE: "1"
+  DS4_GEMMA4_RESIDENT: "1"
+
+metadata:
+  author: "${USER}"
+  maintainer: "${USER}"
+  created: "2026-11-30"
+  updated: "2026-11-30"
+  tags:
+    - gemma4
+    - gemma-4-26b-a4b
+    - hvq
+    - vq
+    - moe
+    - mtp
+    - fp8
+    - kv-disk
+    - 262k-context
+    - ds4
+    - cuda
+    - spark
+    - gb10
+  runbook: runbooks/gemma4-26b-a4b-hvq.md
+  launcher: scripts/start-gemma4-26b-a4b-hvq.sh
+  source: https://huggingface.co/Jlfn/gemma-4-26b-a4b-hvq-gguf
+  revision: main
+  license: apache-2.0 (source model and this conversion)
+
+solo_only: true
+cluster_only: false
+min_nodes: 1
+max_nodes: 1
+
+defaults:
+  port: 8015
+  host: 0.0.0.0
+  context: 262144
+  max_tokens: 32768
+  max_seqs: 1                    # MTP runs on the serial lane; --cont-width 0
+  mtp_mode: "on"
+  mtp_draft: 2
+  kv_disk_dir: $HOME/models/gemma4-hvq/kv
+  kv_disk_space: 32G
+  mem_floor_gb: 2
+  prefill_chunk: 2048
+
+# The four choices the launcher exposes. The KV bytes are the engine's own
+# geometry: 5 full layers * ctx * (4096 B BF16 | 2056 B E4M3)
+# + 25 sliding * (1024 window + 2048 chunk) * 8192 B.
+shapes:
+  spark-256k-bf16:
+    context: 262144
+    kv: bf16
+    chunk: 2048
+    kv_bytes: 5997854720
+    note: "Default. The native window with BF16 full-layer rows: 5.59 GiB KV, an 839.1 MiB workspace and a 6.41 GiB session beside the 7.29 GiB release. The 2K-128K record reads 1,540.02 / 44.30 median, 1,236.9 / 22.9 at 128K, and the whole 262,144 frontier prefills at 929.37 tok/s."
+  spark-256k-fp8:
+    context: 262144
+    kv: fp8
+    chunk: 2048
+    kv_bytes: 3323361280
+    note: "The same width on E4M3 full-layer rows: 3.10 GiB KV, the sliding rings stay BF16. The engine prices 14.63 GiB planned with the drafter, 104.01 GiB left. At 128K the FP8 record reads 1,354.26 / 44.06 median and 799.2 / 21.5 at the frontier; the 262K FP8 frontier was not measured."
+  spark-128k-bf16:
+    context: 131072
+    kv: bf16
+    chunk: 2048
+    kv_bytes: 3313500160
+    note: "Half the window: 3.09 GiB KV, 14.62 GiB planned with the drafter and 104.18 GiB left. The BF16 record's 128K frontier is 1,236.9 / 22.9."
+  spark-128k-fp8:
+    context: 131072
+    kv: fp8
+    chunk: 2048
+    kv_bytes: 1976253440
+    note: "The smallest plan: 1.84 GiB KV, 13.37 GiB planned with the drafter and 105.49 GiB left. The FP8 record's 128K frontier is 799.2 / 21.5; its 2K-16K subset is 1,554.92 / 52.80."
+
+launch: |
+  # The launcher is the interface; it reads release.json, verifies the parts,
+  # asks the engine for --check-config, starts and stops the server.
+  bash scripts/start-gemma4-26b-a4b-hvq.sh preflight
+  bash scripts/start-gemma4-26b-a4b-hvq.sh verify
+  bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 256k --kv bf16 check
+  bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 256k --kv bf16 start
+  bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 128k --kv fp8 start
+  bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 128k --kv fp8 --no-kv-disk start
+  bash scripts/start-gemma4-26b-a4b-hvq.sh stop | status | logs | test | plan
+
+  # The same lane by hand, at the default 256K BF16 shape:
+  DS4_CUDA_COPY_MODEL=1 DS4_GEMMA4_FULL_KV=bf16 DS4_GEMMA4_PREFILL_CHUNK=2048 \
+  DS4_GEMMA4_Q8_DOWN_TOK=32 DS4_GEMMA4_DRAFTER_DEVICE=1 \
+  ./ds4-server --cuda -m /mnt/models/gemma-4-26b-a4b-hvq-gguf \
+    -c 262144 --cont-width 0 --host 0.0.0.0 --port 8015 \
+    --model-id gemma-4-26b-a4b-hvq \
+    --mtp /mnt/models/gemma-4-26b-a4b-hvq-gguf/gemma4-hvq8-mtp.gguf \
+    --mtp-mode on --mtp-draft 2 \
+    --kv-disk-dir $HOME/models/gemma4-hvq/kv --kv-disk-space 32G
+
+# The engine's own quote, from --check-config with the drafter and disk KV on.
+budget:
+  measured_on: "2026-11-30, the reference DGX Spark (GB10, 121.6 GiB unified), engine ca18420d"
+  check_262144_bf16: "17.70 GiB planned, 101.21 GiB left"
+  check_262144_fp8: "14.63 GiB planned, 104.01 GiB left"
+  check_131072_bf16: "14.62 GiB planned, 104.18 GiB left"
+  check_131072_fp8: "13.37 GiB planned, 105.49 GiB left"
+  measured_start_262144_bf16: "loaded in 50 s, 112,925 MB left; session 6.41 GiB, KV 5.59 GiB, BF16 rows"
+  measured_start_131072_fp8: "loaded in 40 s, 113,105 MB left; session 2.66 GiB, KV 1.84 GiB, E4M3 rows"
+  note: "The plan prices the release, one serial session, the workspace and the 2 GiB floor. The start log is the on-box truth: the 128K FP8 lane loaded in 40 s with 113,105 MB left."
+
+kv_disk:
+  flag: "--kv-disk-dir DIR"
+  budget_flag: "--kv-disk-space SIZE"
+  default: "on at $HOME/models/gemma4-hvq/kv, budget 32G; --no-kv-disk turns it off"
+  checkpoints: "K_pre is written after the prefill and K_turn when the turn ends; a restore prefers K_turn, so the next turn reuses what the model just produced"
+  qualification: "the 11-item serving check covers the disk item on this release (works 11, FAIL 0); the store writes its identity line at boot and is keyed to the artifact"
+  identity: "the engine logs a local-file-stat-v1 identity for the release directory; a store from another artifact is not silently imported"
+  start: "the launcher creates the directory, passes --kv-disk-dir and --kv-disk-space, and status/plan print the directory and budget"
+
+artifacts:
+  repository: "Jlfn/gemma-4-26b-a4b-hvq-gguf"
+  format: "GVQ1 version 1, recipe gemma-4-26b-a4b-hvq"
+  payload_bytes: 7828661376
+  parts: 3
+  tensors: 12225
+  part_list:
+    - { path: gemma4-hvq8-trunk.gguf, role: trunk, bytes: 5730270592, tensors: 12176, residency: resident, sha256: 5249442a70491fab66ae8d092777ccb40916a612c5d99858f44766fc4c2d77ee }
+    - { path: gemma4-hvq8-embedding.gguf, role: embedding, bytes: 1476395648, tensors: 1, residency: ssd-rows, sha256: 57154d1991fca3d97a04a05bd169bade340387f10d98e6410e87d9e44ef7ada0 }
+    - { path: gemma4-hvq8-mtp.gguf, role: mtp, bytes: 621995136, tensors: 48, residency: resident-when-enabled, required: false, sha256: 2a06ea6d9324a0744953f10691c5cfb552a0b7f92890ca436a085b2c8ddd42a6 }
+  tables: "release.json, files.json, config.json"
+  source_model: "google/gemma-4-26B-A4B-it at 4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
+  drafter_source: "google/gemma-4-26B-A4B-it-assistant at 6e5aaaf4c42b98394530b8fda2e95cadd65c151c"
+  verification: "the launcher's verify action checks all three part digests from release.json and every published table digest from files.json; start refuses without a record that matches the bytes"
+
+client:
+  open_grok_slug: gemma-4-26b-a4b-hvq
+  base_url: http://192.168.1.91:8015/v1
+  api_backend: chat_completions
+  context_window: 262144
+  temperature: 1.0
+  top_p: 1.0
+  supports_images: false
+  note: "Text only. The official Gemma 4 Jinja template renders thinking as <|channel>thought ... <channel|> and tools as <|tool_call>call:NAME{args}<tool_call|>; the server keeps the channel out of content in the OpenAI, Anthropic and Responses streams."
+
+benchmark:
+  measured_on: "this box, 2026-11-29/30, ds4-bench records in the engine tree (docs/benchmarks and speed-bench)"
+  protocol: "one fresh process per frontier, full prompt, zero reuse, MTP draft 2, 128 greedy tokens, 2,048-row chunks, Q8_0 dense-down tile 32, drafter on device; GB10 inside the 300-2,200 MHz policy"
+  bf16_2k_128k:
+    median_of_run_means: { prefill_tok_s: 1540.02, decode_tok_s: 44.30 }
+    peaks: { prefill_tok_s: 1717.4, at: 16K, decode_tok_s: 62.4, decode_at: 8K }
+    frontier_128k: { prefill_tok_s: 1236.9, decode_tok_s: 22.9 }
+  fp8_2k_128k:
+    median_of_run_means: { prefill_tok_s: 1354.26, decode_tok_s: 44.06 }
+    peaks: { prefill_tok_s: 1636.0, at: 8K, decode_tok_s: 59.9, decode_at: 4K }
+    frontier_128k: { prefill_tok_s: 799.2, decode_tok_s: 21.5 }
+  fp8_2k_16k:
+    median_of_run_means: { prefill_tok_s: 1554.92, decode_tok_s: 52.80 }
+    peaks: { prefill_tok_s: 1647.5, at: 8K, decode_tok_s: 60.6, decode_at: 4K }
+  native_262144:
+    prefill_tok_s: 929.37
+    frontier_tokens: 262144
+    session_gib: 6.41
+    kv_gib: 5.59
+    last_row: "argmax 21793 at -1.59375, next -2.969"
+    note: "prefill-only: a generated token would need position 262,145, outside max_position_embeddings"
+
+specs:
+  architecture: "Gemma-4 26B A4B"
+  layers: "30; 25 sliding-window-1024 and 5 full GQA (layers 5, 11, 17, 23, 29)"
+  experts: "128 per layer, top-8, FF 704"
+  hidden: 2816
+  dense_ff: 2112
+  embedding: "262,144 x 2,816 tied BF16"
+  bits_per_weight: 2.65
+  storage_bytes: 7828661376
+  storage_gib: 7.29
+  release_format: "GVQ1 version 1"
+  hvq: "the routed experts' code indices and row gains refitted from each expert's input second moment; the same container, tensor inventory and kernels as the VQ release, so only gemma4_vq.recipe_id differs"
+  context: 262144
+  drafter: "48 tensors, 0.58 GiB, layers 28 and 29; reads the trunk's KV; serial lane only"
+
+notes:
+  - "hVQ is a refit of the VQ payload, not a new format: the loader, kernels and tensor inventory are the VQ release's, and the recipe id is the only marker. The release directory must stay together; -m points at the directory, never at one part."
+  - "The native window is 262,144. The launcher offers 128K (131,072) and 256K (262,144); 256K is the model's own maximum, not a scaled window."
+  - "BF16 full-layer rows prefill faster and fit 256K on this box; E4M3 halves the five full layers' cache and costs prefill. The 4070 SUPER is the 12 GiB lane: its FP8 test stays at the max 128K record, not a 2K-16K rerun."
+  - "MTP draft 2 needs the serial lane: --cont-width 0, one sequence. The launcher refuses a banked start with the drafter rather than silently disabling drafts."
+  - "Disk KV is on by default at $HOME/models/gemma4-hvq/kv with a 32G budget. The engine writes K_pre after the prefill and K_turn at turn end; a restart prefers the turn checkpoint. --no-kv-disk returns to memory-only."
+  - "One ds4 model at a time: the engine takes a single global lock, and this launcher's default port is 8015 (8013 is the VQ release, 8014 the DeepSeek 1017 hVQ)."
+  - "The release is text only; the checkpoint's vision tower is not in it."
+  - "The 2K-16K FP8 record sampled no clocks of its own: the 300-2,200 MHz policy was active and the same host read 2,190 MHz median in the native-262K record that day. The record states this."

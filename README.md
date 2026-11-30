@@ -4,7 +4,7 @@ Custom inference recipes for the NVIDIA DGX Spark (GB10, SM121, aarch64, 121.6 G
 unified memory). One recipe per directory entry, each one carrying the exact
 artifact list, the launcher, and the measured evidence behind its settings.
 
-Twelve artifacts are covered, each with a contract, a runbook and a launcher:
+Thirteen artifacts are covered, each with a contract, a runbook and a launcher:
 
 | Artifact | Size | Context | Port | State |
 |---|---|---:|---:|---|
@@ -19,6 +19,7 @@ Twelve artifacts are covered, each with a contract, a runbook and a launcher:
 | MiniMax-H3 video (diffusion transformer, soundtrack included) | 288.10 GB | not applicable (no context) | 8090 | Checkpoint complete on the Spark 2026-10-24, host built and started there 2026-10-27, wire proven; no clip rendered yet and no number of its own |
 | MiMo-V2.6-Flash UNCENSORED VQ (309B MoE, 15B active, 53 parts) | 98.52 GB | 1,048,576 (one serial lane) | 8012 | Fetched on the Spark 2026-10-31 into a loose directory; not yet laid out, verified, loaded or timed |
 | Gemma-4 26B A4B VQ (R13+8, `gemma4_vq`) | 9.95 GiB | 262,144 (two banks) | 8013 | Loaded and serving here 2026-11-07 on the two-bank lane; its speed figures are the artifact card's, measured outside this box's clock policy |
+| Gemma-4 26B A4B hVQ (13-bit, `gemma4_vq`) | 7.29 GiB | 262,144 (one serial lane) | 8015 | The hVQ refit of the VQ release; the launcher chooses 128K or 256K, BF16 or FP8 full-layer rows, and disk KV. Records on this Spark: 2K-128K BF16/FP8, 2K-16K FP8 and the native-262K prefill |
 | DeepSeek-V4.1-Flash-1017 hVQ (VQ experts refit with error feedback) | 317.6 GB | 1,048,576 | 8014 | Not fetched here. The author measured this artifact on his own GB10: KL 0.247 against 0.302 for VQ, prefill 1,662 tok/s median after PR #147/#149, decode 32.5 |
 
 The path each launcher uses follows one rule, measured rather than assumed: the
@@ -66,7 +67,8 @@ Ports are assigned one per artifact so no two launchers argue: 8000 the V4.1 por
 deployment, 8003 Qwen3.8, 8005 Bonsai, 8006 YoungAi V4.1, 8007 GLM-5.3 VQ, 8008
 YoungAi DeepSeek V4.1 Flash 1017, 8009 GLM-5.3 Uncensored VQ, 8010 DeepSeek
 V4.1-Flash-1017 Uncensored VQ, 8011 MiniMax-M3.1-Flash VQ, 8012 MiMo-V2.6-Flash UNCENSORED VQ,
-8013 Gemma-4 26B A4B VQ, 8014 DeepSeek-V4.1-Flash-1017 hVQ
+8013 Gemma-4 26B A4B VQ, 8014 DeepSeek-V4.1-Flash-1017 hVQ,
+8015 Gemma-4 26B A4B hVQ
 and 8090 MiniMax-H3 video. Only one ds4 model can be resident at a time whatever the port says,
 because the engine takes a single global lock; MiniMax-H3 is a separate process
 tree over the same GPU, so it is one job at a time by the same reasoning, not by
@@ -662,6 +664,42 @@ point rather than a promise.
 - Runbook: [`runbooks/mimo26-uncensored-vq.md`](runbooks/mimo26-uncensored-vq.md)
 - Launcher: [`scripts/install-mimo26-uncensored-vq.sh`](scripts/install-mimo26-uncensored-vq.sh)
 - Artifact: [`Baekpica/MiMo-V2.6-Flash-RL-UNCENSORED-VQ-GGUF`](https://huggingface.co/Baekpica/MiMo-V2.6-Flash-RL-UNCENSORED-VQ-GGUF) at `2b65148d`
+
+## Gemma-4 26B A4B hVQ, 128K/256K with BF16 or FP8 rows
+
+The 13-bit hVQ refit of the Gemma-4 VQ release adds the choice the VQ launcher
+did not name: 128K or the native 256K window, BF16 or E4M3 full-layer rows, and
+disk-KV checkpoints on by default. The refit keeps the VQ container, tensor
+inventory and kernels; the routed experts' code indices and row gains are
+selected from each expert's input second moment, and only the recipe id marks
+the build.
+
+| Choice | Context | Rows | KV/session | Engine plan | Record |
+|---|---:|---|---:|---|---|
+| `--ctx 256k --kv bf16` (default) | 262,144 | BF16 | 5.59 GiB | 17.70 GiB, 101.21 GiB left | 2K-128K 1,540.02 / 44.30; native prefill 929.37 |
+| `--ctx 256k --kv fp8` | 262,144 | E4M3 | 3.10 GiB | 14.63 GiB, 104.01 GiB left | 128K FP8 1,354.26 / 44.06 |
+| `--ctx 128k --kv bf16` | 131,072 | BF16 | 3.09 GiB | 14.62 GiB, 104.18 GiB left | 128K frontier 1,236.9 / 22.9 |
+| `--ctx 128k --kv fp8` | 131,072 | E4M3 | 1.84 GiB | 13.37 GiB, 105.49 GiB left | 128K 799.2 / 21.5; 2K-16K 1,554.92 / 52.80 |
+
+The launcher is a front end to the VQ launcher's lane machinery: it reads the
+release directory's `release.json`, verifies the parts, asks the engine for a
+`--check-config` plan, and starts and stops the server with MTP draft 2 on the
+serial lane (`--cont-width 0`) and the KV disk at
+`$HOME/models/gemma4-hvq/kv` (32G, `--no-kv-disk` to disable).
+
+    bash scripts/start-gemma4-26b-a4b-hvq.sh verify
+    bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 256k --kv bf16 start
+    bash scripts/start-gemma4-26b-a4b-hvq.sh --ctx 128k --kv fp8 start
+
+The native 262,144 frontier is prefill-only: one process prefilled the whole
+window at 929.37 tok/s, a 6.41 GiB session beside the 7.29 GiB release, and wrote
+the last row's 262,144-way distribution (argmax 21793). A generated token would
+need position 262,145, outside the model's window, so decode lives below 256K.
+
+- Contract: [`recipes/gemma4-26b-a4b-hvq.yaml`](recipes/gemma4-26b-a4b-hvq.yaml)
+- Runbook: [`runbooks/gemma4-26b-a4b-hvq.md`](runbooks/gemma4-26b-a4b-hvq.md)
+- Launcher: [`scripts/start-gemma4-26b-a4b-hvq.sh`](scripts/start-gemma4-26b-a4b-hvq.sh)
+- Artifact: [`Jlfn/gemma-4-26b-a4b-hvq-gguf`](https://huggingface.co/Jlfn/gemma-4-26b-a4b-hvq-gguf)
 
 ## Attribution
 
