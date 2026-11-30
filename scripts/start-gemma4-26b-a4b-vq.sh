@@ -630,6 +630,11 @@ cmd_status() {
     say "memory:      $(avail_mb) MB available of $(total_mb) MB"
     say "release:     $(parts_present)/$PARTS parts in $MODEL_DIR"
     say "verified:    $(record_matches && echo 'yes - record matches the bytes' || echo 'no - run verify')"
+    if [ -n "$MTP" ]; then
+        say "mtp:         draft $MTP_DRAFT on the serial lane ($MTP)"
+    else
+        say "mtp:         off"
+    fi
     if curl -fsS --max-time 3 "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | head -c 300; then
         say ""; say "endpoint:    answering on port $PORT"
     else
@@ -669,6 +674,11 @@ cmd_plan() {
     say "release:     $MODEL_DIR ($(parts_present)/$PARTS parts, $(human "$PAYLOAD_BYTES") complete)"
     say "engine:      $ENGINE_SRC at $(git -C "$ENGINE_SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     say "lane:        $(lane_name), one serial sequence, ctx $CTX, kv $KV, port $PORT"
+    if [ -n "$MTP" ]; then
+        say "mtp:         draft $MTP_DRAFT on the serial lane ($MTP)"
+    else
+        say "mtp:         off"
+    fi
     say "prefill:     $PREFILL rows per forward; span ${SPLIT_SPAN:-the binary default (64)}"
     say "model id:    $MODEL_ID"
     say "reference:   1,086.7 prefill / 33.96 gen tok/s at 13,447; 35.72 at the shipped span 64"

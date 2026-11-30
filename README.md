@@ -19,7 +19,7 @@ Thirteen artifacts are covered, each with a contract, a runbook and a launcher:
 | MiniMax-H3 video (diffusion transformer, soundtrack included) | 288.10 GB | not applicable (no context) | 8090 | Checkpoint complete on the Spark 2026-10-24, host built and started there 2026-10-27, wire proven; no clip rendered yet and no number of its own |
 | MiMo-V2.6-Flash UNCENSORED VQ (309B MoE, 15B active, 53 parts) | 98.52 GB | 1,048,576 (one serial lane) | 8012 | Fetched on the Spark 2026-10-31 into a loose directory; not yet laid out, verified, loaded or timed |
 | Gemma-4 26B A4B VQ (R13+8, `gemma4_vq`) | 9.95 GiB | 262,144 (two banks) | 8013 | Loaded and serving here 2026-11-07 on the two-bank lane; its speed figures are the artifact card's, measured outside this box's clock policy |
-| Gemma-4 26B A4B hVQ (13-bit, `gemma4_vq`) | 7.29 GiB | 262,144 (one serial lane) | 8015 | The hVQ refit of the VQ release; the launcher chooses 128K or 256K, BF16 or FP8 full-layer rows, and disk KV. Records on this Spark: 2K-128K BF16/FP8, 2K-16K FP8 and the native-262K prefill |
+| Gemma-4 26B A4B hVQ (13-bit, `gemma4_vq`) | 7.29 GiB | 262,144 (one serial lane) | 8015 | The hVQ refit of the VQ release; the launcher chooses 128K or 256K, BF16 or FP8 full-layer rows, keeps disk KV, and runs MTP draft 2 on the serial lane. Records on this Spark: 2K-128K BF16/FP8, 2K-16K FP8 and the native-262K prefill |
 | DeepSeek-V4.1-Flash-1017 hVQ (VQ experts refit with error feedback) | 317.6 GB | 1,048,576 | 8014 | Not fetched here. The author measured this artifact on his own GB10: KL 0.247 against 0.302 for VQ, prefill 1,662 tok/s median after PR #147/#149, decode 32.5 |
 
 The path each launcher uses follows one rule, measured rather than assumed: the
