@@ -105,14 +105,16 @@ policy; the 2K-16K FP8 campaign did not run its own clock sampler and says so.
 
 ## Limits
 
-- The 12 GiB GeForce lane ships inside the release repository as a `deploy/`
-  folder: an sm_89-only `ds4-server` built against CUDA 13.3, `start.sh` with
-  128K FP8 and draft 2 as defaults, and a README listing the driver (580 or
-  newer), CUDA runtime, glibc 2.39, memory and disk requirements. The binary is
-  not generic: it carries compute capability 8.9 cubins only, the launcher's
+- The 12 GiB GeForce lane ships inside the release repository as
+  `deploy-linux-x86_64-sm89/`: an sm_89-only Linux x86-64 `ds4-server` built
+  against CUDA 13.3, `start.sh` with 128K FP8 and draft 2 as defaults, and a
+  README listing the driver (580 or newer), CUDA runtime, glibc 2.39, memory
+  and disk requirements. The bundle is platform-specific (x86-64, not aarch64)
+  and the binary carries compute capability 8.9 cubins only; the launcher's
   `check` prints the card's capability, and `start` refuses a card that is not
-  8.9. It was verified on the RTX 4070 SUPER: 14-second boot, 7,727 MiB of VRAM
-  used at 128K, and a correct answer. The Spark keeps its own sm_121 build.
+  8.9. It was verified on the RTX 4070 SUPER: 14-second boot, 7,727 MiB of
+  VRAM used at 128K, and a correct answer. The Spark keeps its own sm_121
+  build.
 - The native 262,144 frontier is prefill-only: a generated token would need
   position 262,145, outside `max_position_embeddings`. Decode at 262,144 total
   positions is impossible; the 128K records and the 78,412-token server run

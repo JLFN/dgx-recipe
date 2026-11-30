@@ -195,7 +195,7 @@ specs:
   drafter: "48 tensors, 0.58 GiB, layers 28 and 29; reads the trunk's KV; serial lane only"
 
 notes:
-  - "A 12 GiB GeForce card has its own lane in the release repository's deploy/ folder: an sm_89-only ds4-server binary (compute capability 8.9; not a generic build and not runnable on sm_86, sm_90 or sm_121), a launcher that defaults to 128K with E4M3 full-layer rows and MTP draft 2, and a requirements README. The Spark uses scripts/start-gemma4-26b-a4b-hvq.sh with its own sm_121 build instead."
+  - "A 12 GiB GeForce card has its own lane in the release repository's deploy-linux-x86_64-sm89/ folder: an sm_89-only Linux x86-64 ds4-server binary (compute capability 8.9; not a generic build and not runnable on sm_86, sm_90 or sm_121), a launcher that defaults to 128K with E4M3 full-layer rows and MTP draft 2, and a requirements README. The Spark uses scripts/start-gemma4-26b-a4b-hvq.sh with its own sm_121 build instead."
   - "hVQ is a refit of the VQ payload, not a new format: the loader, kernels and tensor inventory are the VQ release's, and the recipe id is the only marker. The release directory must stay together; -m points at the directory, never at one part."
   - "The native window is 262,144. The launcher offers 128K (131,072) and 256K (262,144); 256K is the model's own maximum, not a scaled window."
   - "BF16 full-layer rows prefill faster and fit 256K on this box; E4M3 halves the five full layers' cache and costs prefill. The 4070 SUPER is the 12 GiB lane: its FP8 test stays at the max 128K record, not a 2K-16K rerun."
