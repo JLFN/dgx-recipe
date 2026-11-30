@@ -105,16 +105,17 @@ policy; the 2K-16K FP8 campaign did not run its own clock sampler and says so.
 
 ## Limits
 
-- The 12 GiB GeForce lane ships inside the release repository as
-  `deploy-linux-x86_64-sm89/`: an sm_89-only Linux x86-64 `ds4-server` built
-  against CUDA 13.3, `start.sh` with 128K FP8 and draft 2 as defaults, and a
-  README listing the driver (580 or newer), CUDA runtime, glibc 2.39, memory
-  and disk requirements. The bundle is platform-specific (x86-64, not aarch64)
-  and the binary carries compute capability 8.9 cubins only; the launcher's
-  `check` prints the card's capability, and `start` refuses a card that is not
-  8.9. It was verified on the RTX 4070 SUPER: 14-second boot, 7,727 MiB of
-  VRAM used at 128K, and a correct answer. The Spark keeps its own sm_121
-  build.
+- The release repository carries two self-contained deploy lanes. The 12 GiB
+  GeForce one is `deploy-linux-x86_64-sm89/`: an sm_89-only Linux x86-64
+  `ds4-server` built against CUDA 13.3, `start.sh` with 128K FP8 and draft 2 as
+  defaults, and its own requirements README. The Spark one is
+  `deploy-linux-aarch64-sm121/`: the same tree with an aarch64 sm_121a binary,
+  defaulting to the native 256K window with BF16 rows, draft 2 and disk KV. The
+  x86-64 lane was verified on the RTX 4070 SUPER (14-second boot, 7,727 MiB of
+  VRAM at 128K, correct answer); the aarch64 lane was verified on this Spark
+  (18-second boot, ctx 262144, "Ready."). Neither binary is generic: each
+  launcher prints the host architecture and the card's capability, and `start`
+  refuses a mismatch.
 - The native 262,144 frontier is prefill-only: a generated token would need
   position 262,145, outside `max_position_embeddings`. Decode at 262,144 total
   positions is impossible; the 128K records and the 78,412-token server run
