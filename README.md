@@ -4,7 +4,7 @@ Custom inference recipes for the NVIDIA DGX Spark (GB10, SM121, aarch64, 121.6 G
 unified memory). One recipe per directory entry, each one carrying the exact
 artifact list, the launcher, and the measured evidence behind its settings.
 
-Thirteen artifacts are covered, each with a contract, a runbook and a launcher:
+Fourteen artifacts are covered, each with a contract, a runbook and a launcher:
 
 | Artifact | Size | Context | Port | State |
 |---|---|---:|---:|---|
@@ -21,6 +21,7 @@ Thirteen artifacts are covered, each with a contract, a runbook and a launcher:
 | Gemma-4 26B A4B VQ (R13+8, `gemma4_vq`) | 9.95 GiB | 262,144 (two banks) | 8013 | Loaded and serving here 2026-11-07 on the two-bank lane; its speed figures are the artifact card's, measured outside this box's clock policy |
 | Gemma-4 26B A4B hVQ (13-bit, `gemma4_vq`) | 7.29 GiB | 262,144 (one serial lane) | 8015 | The hVQ refit of the VQ release; the launcher chooses 128K or 256K, BF16 or FP8 full-layer rows, keeps disk KV, and runs MTP draft 2 on the serial lane. Records on this Spark: 2K-128K BF16/FP8, 2K-16K FP8 and the native-262K prefill |
 | DeepSeek-V4.1-Flash-1017 hVQ (VQ experts refit with error feedback) | 317.6 GB | 1,048,576 | 8014 | Not fetched here. The author measured this artifact on his own GB10: KL 0.247 against 0.302 for VQ, prefill 1,662 tok/s median after PR #147/#149, decode 32.5 |
+| ERNIE 5.5 Flash Preview VQ (280B-A14B, R13+8 hVQ, DSpark drafter) | 107.0 GB | 1,048,576 | 8016 | Fetched, verified, built and serving here 2026-12-02, release on `/mnt/models`; verify 226s and cold start 260s, decode unchanged. First wire test 17.2-25.7 decode tok/s with two DSpark proposals. The engine warns its 4K qualification table does not cover the native 1M; a 1M request has not been repeated |
 
 The path each launcher uses follows one rule, measured rather than assumed: the
 base GGUF is read once at load and then stays resident, so it can sit on the roomy
@@ -30,6 +31,14 @@ a cold start or an eviction — stays on the fastest device. On the reference Sp
 that is `/mnt/models` for the base and NVMe for the rest, which is why
 `ds41_install.sh` carries `--gguf-dir` and the Qwen launcher carries
 `PLE_FP8_DIR`.
+
+ERNIE 5.5 is the case that moved back. Its 107 GB is read once at load, and after
+the engine copies the 1.65 GB embedding resident nothing reads the directory
+while serving. On the reference Spark the copy sustained 150-190 MB/s, verify
+read it from `/mnt/models` in 226 s, and a cold start took 260 s against 55-70 s
+from the NVMe root. The 63.7 MB/s figure measured on 2026-10-31 was a fetch-time
+measurement and did not hold for this copy, so the release now lives on
+`/mnt/models`; only the cold-start time changes.
 
 The MiniMax-M3.1-Flash VQ recipe is the case where the engine will not let that rule
 be followed completely, and it is worth naming rather than hiding: this artifact is
@@ -68,7 +77,7 @@ deployment, 8003 Qwen3.8, 8005 Bonsai, 8006 YoungAi V4.1, 8007 GLM-5.3 VQ, 8008
 YoungAi DeepSeek V4.1 Flash 1017, 8009 GLM-5.3 Uncensored VQ, 8010 DeepSeek
 V4.1-Flash-1017 Uncensored VQ, 8011 MiniMax-M3.1-Flash VQ, 8012 MiMo-V2.6-Flash UNCENSORED VQ,
 8013 Gemma-4 26B A4B VQ, 8014 DeepSeek-V4.1-Flash-1017 hVQ,
-8015 Gemma-4 26B A4B hVQ
+8015 Gemma-4 26B A4B hVQ, 8016 ERNIE 5.5 Flash Preview VQ
 and 8090 MiniMax-H3 video. Only one ds4 model can be resident at a time whatever the port says,
 because the engine takes a single global lock; MiniMax-H3 is a separate process
 tree over the same GPU, so it is one job at a time by the same reasoning, not by
@@ -522,6 +531,75 @@ reads them.
 - Recipe contract: [`recipes/ds41-1017-hvq.yaml`](recipes/ds41-1017-hvq.yaml)
 - Runbook: [`runbooks/ds41-1017-hvq.md`](runbooks/ds41-1017-hvq.md)
 - Launcher: [`scripts/install-ds41-1017-hvq.sh`](scripts/install-ds41-1017-hvq.sh)
+
+## ERNIE 5.5 Flash Preview VQ, a 280B-A14B MoE at 2.63 bits
+
+Baidu's ERNIE 5.5 Flash Preview is the first Baidu model here and the first
+100 GB-class release in this repository to put a 13-bit VQ index and an 8-bit
+residual index on every MoE layer. It is a 280B-A14B post-trained checkpoint with chat,
+thinking and tool calling, a 1,048,576-token window and a three-block DSpark
+drafter. Baekpica's conversion turns the 282 GB FP8 edition into 107.0 GB of
+GGUF across 48 parts, which is small enough for one GB10 at its native context.
+Port 8016.
+
+The routed experts are the whole story again. Each layer has one shared E4M3
+codebook for all 512 experts and for gate, up and down, one F16 gain per row,
+and 8-dimensional codes. The first stage stores 13 bits, the second an 8-bit
+residual, and the decode rule is `w = g * (C1[i1] + C2[i2])`, so 2.63 bits per
+routed-expert weight. hVQ fits both stages under each expert's input second
+moment: the 8-column blocks of a row are assigned in order and each block's
+error is moved onto the columns not yet quantized. The body stays Q8_0, the
+routers and indexer projections stay BF16, and the token embedding stays BF16
+in its own part.
+
+The architecture is worth one line because it is not the DeepSeek shape: 43
+layers, layer 0 dense and 42 latent MoE, hidden 4,096; 37 HCA layers with a
+128-token window and one compressed entry per 128 tokens, and six MLA + DSA
+layers with a 64-head lightning indexer selecting 2,048 older tokens beside the
+window. The drafter is DSpark, three window-attention MoE blocks with their own
+512 routed experts each, 19.3B weights in the backbone's R13+8 format.
+
+On the author's GB10, teacher-forced against the original, the release reads KL
+0.0195 with the same top-1 95.0 percent at generated positions, against 0.0261
+and 94.6 for plain VQ without calibration data; over all 115,688 positions,
+0.2630 and 88.8 percent against 0.3029 and 88.4. The same two-thirds chat and
+agentic mix that helps it there leaves it behind VQ on raw documents, which the
+card states rather than hides. The headline speed is 1,169.98 prefill and 22.96
+decode tok/s over a 2K-64K sweep with two DSpark proposals at engine `0b44e7d8`
+(PR 168), against 1,027.36 / 20.48 at PR 165. Plain decode averaged 20.18; a
+cold 2K story with 128 outputs measured 23.67 with two proposals. The native
+1,048,576-token retrieval is a batch job: 284.9 prefill tok/s and 3,681.2 s to
+the first token on the author's box, with the planted code returned.
+
+The memory plan has two accountings and the launcher uses the engine's. The
+card's conversion budget is 110.16 GiB with a 4,096-row scratch and a 4 GiB
+floor; the engine's one-bank DSpark quote at 1M is 108.929 GiB with a 2 GiB
+floor and the 1.65 GB embedding resident, against 117.2 GiB seen. The bank is
+5.295 GiB because only six layers keep a token-level cache: 37 HCA layers hold
+a compressed BF16 entry per 128 positions, and the six DSA layers hold 132 bytes
+of index and 656 bytes of latent per token.
+
+The artifact is a release directory, not a split GGUF. The engine reads every
+filename from `release.json`; the launcher refuses an undeclared `.gguf` before
+the engine sees it, and `verify` then checks a chain rooted in
+`release.json`'s pinned digest (`fdd06779…`) over all 48 payload files, writing
+a record keyed on size and mtime that `start` requires. The release now lives on
+`/mnt/models`: the copy sustained 150-190 MB/s, verify read it there in 226 s,
+and a cold start took 260 s against 55-70 s from the NVMe root. The engine
+copies the embedding resident, so decode does not read the volume. The
+launcher's `selftest` passed on 2026-12-02. On the Spark the same day the
+60-file fetch took 3m32s, `verify` matched all 48 parts in 53s on NVMe and 226s
+on `/mnt/models`, the engine built at `0b44e7d8` in 306s, `--check-config`
+quoted 108.929 GiB, `start` answered in 55s on NVMe and 260s on `/mnt/models`,
+and a wire test returned `OK` at 17.2-25.7 decode tok/s with two DSpark
+proposals. The author's 2K-64K sweep remains the only speed measurement;
+the on-box test is 32 prompt tokens, and the engine's 4K qualification table
+leaves the native 1M flagged but configured.
+
+- Contract: [`recipes/ernie55-flash-preview-vq.yaml`](recipes/ernie55-flash-preview-vq.yaml)
+- Runbook: [`runbooks/ernie55-flash-preview-vq.md`](runbooks/ernie55-flash-preview-vq.md)
+- Launcher: [`scripts/install-ernie55-flash-preview-vq.sh`](scripts/install-ernie55-flash-preview-vq.sh)
+- Artifact: [`Baekpica/ERNIE-5.5-Flash-Preview-VQ-GGUF`](https://huggingface.co/Baekpica/ERNIE-5.5-Flash-Preview-VQ-GGUF) at `ea01bb25`
 
 ## MiniMax-M3.1-Flash VQ, a 428B MoE at two bits, fetched nowhere
 

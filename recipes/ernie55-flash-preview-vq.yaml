@@ -1,0 +1,282 @@
+recipe_version: "4"
+name: ernie55-flash-preview-vq
+description: "Baidu's 280B-A14B ERNIE 5.5 Flash Preview, the first post-trained (chat, thinking, tool-calling) checkpoint of the family, through Baekpica's hVQ R13+8 conversion on the DGX Spark. All 42 MoE layers store 8-dimensional VQ codes at 13 bits plus an 8-bit residual stage (2.63 bits per routed-expert weight), refit by GPTQ-style error feedback through each expert's input second moment on both stages. 107.0 GB in 48 GGUF parts in one release directory, the three DSpark draft blocks included, at the native 1,048,576-token context. Served by ds4-dfm-rs on port 8016; the engine's one-bank DSpark plan at 1M is 108.929 GiB with the 1.65 GB embedding resident. On the author's GB10 the generated-position comparison reads KL 0.019 and the same top-1 95.0 percent, and a 2K-64K sweep with two proposals reads 1,169.98 prefill and 22.96 decode tok/s. Fetched, verified, built and served on the reference Spark on 2026-12-02; the first wire test and the on-box plan are recorded below, and the author's sweep remains the only 2K-64K measurement."
+
+model: "/mnt/models/ernie55-flash-preview-vq-gguf"
+# A release DIRECTORY, not a split GGUF. release.json pins the allowed names
+# and layout, and the launcher refuses an undeclared .gguf before the engine
+# sees it. The launcher keeps the 48 payload files on the NVMe root because the
+# reference Spark's /mnt/models measured 63.7 MB/s (10 Gbps USB) and this
+# directory is read in full at load.
+model_layout: release-directory
+runtime: ds4-cuda
+engine_repo: https://github.com/Baekpica/ds4-dfm-rs
+engine_version: "main; the card's quick start pins c41caeec6f0ccc5e2441e557c12fa2d0a9056c0c, while its 2K-64K table and evidence ran 0b44e7d8a5c3d9670aa578b830458d3e85093826 (PR 168), which is this launcher's pin. A newer main contains that build; an older one serves the artifact without the verify-row and resident-embedding refinements."
+build: make cuda-spark
+context: 1048576
+
+env:
+  DS4_ERNIE55_PREFILL_CHUNK: "2048"   # the measured row capacity; 1-2048 accepted
+env_documented_only:
+  DS4_ERNIE55_EMBED_RESIDENT: "1 keeps the 1.65 GB input embedding in host memory after the CUDA weight binding; the 108.929 GiB quote includes it. 0 reads each 8 KiB row from the mapped part and removes 1.535 GiB from the plan."
+  DS4_ERNIE55_EXPERT_PREFETCH: "1 asks L2 for the next expert task's rows at two and three decode rows; values are unchanged. 0 keeps the previous kernels at every width."
+  DS4_ERNIE55_GROUP_Q8: "0 selects the scalar projection instead of grouped Q8 vector products and batched BF16 GEMMs."
+  DS4_ERNIE55_MLA_FLASH: "0 selects scalar attention over the selected FP8 MLA rows during prefill."
+  DS4_ERNIE55_INDEX_MMA: "0 selects scalar sparse index scoring."
+  DS4_ERNIE55_HCA_FLASH: "0 selects scalar attention over the window and compressed history."
+  DS4_ERNIE55_MLA_PROJ: "0 uses scalar sparse-layer key and value projection."
+  DS4_ERNIE55_VERIFY_GRID: "0 restores the previous expert grid for one to eight verify rows."
+
+metadata:
+  author: "${USER}"
+  maintainer: "${USER}"
+  created: "2026-12-02"
+  updated: "2026-12-02"
+  tags:
+    - ernie
+    - ernie-5.5
+    - ernie-5.5-flash-preview
+    - baidu
+    - hvq
+    - vq
+    - vector-quantization
+    - error-feedback
+    - gptq
+    - residual-stage
+    - q8-0
+    - moe
+    - dspark
+    - drafter
+    - 1m-context
+    - tool-calling
+    - reasoning
+    - ds4
+    - cuda
+    - spark
+    - gb10
+  runbook: runbooks/ernie55-flash-preview-vq.md
+  launcher: scripts/install-ernie55-flash-preview-vq.sh
+  source: https://huggingface.co/Baekpica/ERNIE-5.5-Flash-Preview-VQ-GGUF
+  revision: ea01bb256530b6f78395cbc9cf825d1a1b5a18ac
+  published: "the payload landed 2026-11-29T10:09:03Z (the last expert part); the pin ea01bb25 is the Final card commit at 2026-11-29T10:36:45Z. HEAD 5457b516 on 2026-11-30 edits the card and its chart only, and all 48 payload digests at HEAD equal the pinned ones, checked against the Hub's file listing on 2026-12-02."
+  upstream_model: "baidu/ERNIE-5.5-Flash-Preview-FP8 at be26a1d08b6153aed72a047e8690e1df2d02843b, the blockwise-FP8 edition; the default repository's experts are MXFP4"
+  lineage: "YoungAi's 8-dimensional shared-codebook VQ (one E4M3 book per layer for gate/up/down, one F16 gain per row) run by Baekpica with calibration-weighted Lloyd codebooks and GPTQ-style error feedback through H = D^(1/2) R D^(1/2), on the 13-bit stage and again on the 8-bit residual stage. The decode rule is w = g * (C1[i1] + C2[i2]), so a runtime that reads the Base release's format reads this one."
+  recipe_author: "Baidu ERNIE Team for the weights, chat protocol and vLLM-ERNIE plugin; Baekpica for the conversion, the GVQ1 container, the GB10 kernels and ds4-dfm-rs; YoungAi (Wenzhou Wu) for the VQ method, F16 row gains and bit planes."
+  license: "apache-2.0 (weights and this conversion; the quantization tools are MIT)"
+
+solo_only: true
+cluster_only: false
+min_nodes: 1
+max_nodes: 1
+
+defaults:
+  port: 8016
+  host: 0.0.0.0
+  context: 1048576
+  max_seqs: 1                 # the DSpark lane is serial; two banks use the target alone
+  mtp_mode: auto              # the server selects two proposals
+  mtp_draft: 2                # only used with --mtp-mode on
+  mem_floor_gb: 2
+  prefill_chunk: 2048
+  embed_resident: true
+  model_dir: /mnt/models/ernie55-flash-preview-vq-gguf
+  state_dir: $HOME/models/ernie55-flash-preview-vq
+  kv_disk_dir: $HOME/models/ernie55-flash-preview-vq/kv
+  kv_disk_space_mb: ""        # unset means the engine's own 4096 (DS4_KVSTORE_DEFAULT_MB)
+
+launch: |
+  # The launcher runs exactly this, with DS4_ERNIE55_PREFILL_CHUNK=2048 exported:
+  #   bash scripts/install-ernie55-flash-preview-vq.sh start
+  ./ds4-dfm-rs/ds4-server --cuda -m "$MODEL_DIR" --max-seqs 1 \
+      --mem-floor-gb 2 --model-id ernie \
+      --mtp-mode auto --host 0.0.0.0 --port 8016 \
+      --kv-disk-dir "$STATE_DIR/kv"
+
+  # The card's own quick start uses 127.0.0.1:8000 and does not set the chunk;
+  # 8016 is this repository's next free port. -c is never passed: the context is
+  # the checkpoint's 1,048,576 and the engine takes it from config.json.
+  # Plain decode: --mtp-mode off. Explicit depth: --mtp-mode on --mtp-draft N.
+  # A second bank: --max-seqs 2 --prefix-reuse partial, with the drafter off.
+
+artifacts:
+  repository: "Baekpica/ERNIE-5.5-Flash-Preview-VQ-GGUF"
+  revision: ea01bb256530b6f78395cbc9cf825d1a1b5a18ac
+  payload_bytes: 106970491648
+  payload_files: 48
+  files: "48 payload GGUFs plus release.json, config.json, tokenizer.json, tokenizer_config.json, generation_config.json, the three chat-protocol Python files, tensor-manifest.json, memory-budget.json, recipe.json, files.json and the licence files; the repository also carries conversion receipts, quality reports and tools, which the launcher does not fetch."
+  parts:
+    trunk: "layer-01 through layer-42, 42 files: 9 x 2,121,171,328 bytes (layers 01-09) + 33 x 2,121,177,472 (layers 10-42) = 89,089,398,528 bytes. One GVQ1 container v2 per layer, hVQ R13+8."
+    drafter: "layer-43 through layer-45, 3 x 2,121,153,152 = 6,363,459,456 bytes. The routed experts of model.mtp.0 through model.mtp.2, in the backbone layer format."
+    body: "body-nonexpert.gguf, 9,121,691,008 bytes, Q8_0 attention, latent, shared-expert, dense FFN and output head; routers, compressor, indexer projections, FlashIndexer gates, norms and sinks at source precision."
+    dspark: "dspark-q8_0.gguf, 747,580,416 bytes: the DSpark block matrices, feature projection, hc_head, Markov and confidence heads."
+    embedding: "embed-tokens-bf16.gguf, 1,648,362,240 bytes, the BF16 token table read in 8,192-byte rows; 0b44e7d8 copies it to host memory after the weights bind."
+  identity:
+    release_json_sha256: fdd0677983509765036d4e585a72c6e638307b49f0c68271f2f1c9ab1b39a958
+    layer_01_sha256: 179c118c80797b44943a4d4594baa86503974baef98e1bc90b8142ba7ef4e380
+    layer_43_sha256: 928fcec2987435c723d372d7bb7c359418d997c56f44454c85c2148138e7eaf3
+    body_sha256: a036849b26f27b2eb36855ac3c037608bbbecf67708879fb60c2d6aa6202c024
+    dspark_sha256: 39e2ee5f0a950806eae8f969e669184de729992647818953b4eb25d5adb5dad5
+    embed_sha256: 2c2869e870791b0b8391e936c9633ee8407b21e8ee61b8384ed4ed2cdb42b8e4
+  manifest: "release.json is the chain root: its pinned digest is the value the engine's own ERNIE campaign record calls the release manifest SHA-256. The launcher carries all 48 payload digests in the script, checks release.json first, then every part and the seven metadata files the engine and chat protocol read."
+  verification: "verify asserts 48 sizes before hashing, rejects an undeclared .gguf, checks release.json and the metadata digests, runs sha256sum -c over the 48 payload lines, and writes a record keyed on the size and mtime of all 57 files. start refuses to run without a matching record."
+  selftest: "needs no payload: it builds the 48 names, checks that the layer sizes add to 106,970,491,648 bytes, checks the manifest's count, uniqueness and digest shape, and exercises the record's staleness rule on zero-byte placeholders. It passed here on 2026-12-02."
+  on_the_reference_box: "Run on the reference Spark (gx10-e1d2, GB10, 121.6 GiB) on 2026-12-02. The 60-file fetch took 3m32s; verify hashed all 48 parts in 53s, matched every published digest and wrote the record. The engine built at 0b44e7d8 with make cuda-spark and CUDA 13.0.88 in 306s, using the pinned Rust 1.100.0 toolchain; target/ was removed after the build. --check-config passed in 24s with a 116,961,919,744-byte (108.929 GiB) plan, and start reached /v1/models in 55s from the NVMe root. The release was then copied to /mnt/models at 150-190 MB/s, verified there in 226s, and the NVMe copy was removed; 479 GB is free on /mnt/models and 486 GB on the NVMe root. A cold start from /mnt/models took 260s. The engine prints ctx_unqualified and prompt_bound warnings because its qualification table records only the 4,096-token checklist; the native 1,048,576 is configured and reported by /v1/models."
+
+disk:
+  payload_bytes: 106970491648
+  default_model_dir: /mnt/models/ernie55-flash-preview-vq-gguf
+  default_state_dir: $HOME/models/ernie55-flash-preview-vq
+  note: "One directory for all 48 parts, because the engine resolves every filename inside it and the manifest allows only the declared names. The reference Spark keeps it on /mnt/models: the 107 GB copy sustained 150-190 MB/s, verify read it in 226 s, and a cold start from that volume took 260 s against 55-70 s on the NVMe root. The engine copies the 1.65 GB embedding resident, so after the load decode reads nothing from the directory; the volume only changes cold-start time. The 63.7 MB/s figure measured on 2026-10-31 was a fetch-time measurement and was not the sustained read on this run. The state directory, including the disk-KV store, stays on the NVMe root."
+
+memory:
+  measured_here: true
+  measured_on_spark: "--check-config on 2026-12-02: total 116,961,919,744 bytes (108.929 GiB) at 1,048,576 context, one bank, 2,048-row chunks and the 2 GiB floor; per_bank 5,685,076,992, mtp_state 12,315,648, scratch 2,146,551,808. MemAvailable was 9,711 MB after the load and 121,957 MB before it."
+  available_gib: 117.2
+  quote_1m_dspark_gib: 108.929
+  spare_gib: 8.271
+  components_gib:
+    shared_weights: 99.624        # including the 1.535 resident input embedding
+    target_bank: 5.295            # one 1M bank at 2,048-row chunks
+    draft_state: 0.011
+    scratch: 1.999
+    floor: 2.0
+  quote_without_resident_embedding_gib: 107.394
+  conversion_budget_gib: 110.16   # the card's 4 GiB floor and 4,096-row scratch
+  note: "Two accountings, both the author's. The card's conversion budget prices a planned 4,096-row scratch and a 4 GiB floor at 110.16 GiB. The engine's serving quote prices 2,048-row chunks and a 2 GiB floor at 108.929 GiB with the embedding resident. The same plan without the resident copy is 107.394. One bank at 1M leaves 8.27 GiB of the 117.2 the engine sees."
+
+kv:
+  cache: "5.295 GiB per 1,048,576-token target bank at a 2,048-row chunk: 37 HCA layers of BF16 compressed rows plus a 128-token window and compressor state, 6 DSA layers of FP8 indexer keys (132 B per token) and fp8_ds_mla latent (656 B per token), all resident."
+  attention: "37 HCA layers keep a 128-token window and one compressed BF16 entry per 128 tokens; the six MLA + DSA layers (7, 14, 21, 28, 35, 42) score 64 index heads and select up to 2,048 older tokens beside the window."
+  disk: "session snapshots through --kv-disk-dir, on by default at <state_dir>/kv; the engine's default budget is 4,096 MB. A fresh server restored 360 of 391 prompt tokens from disk on its first request."
+
+benchmark:
+  measured_here: false
+  measured_here_note: "The 2K-64K and fidelity figures below are the release author's, on one DGX Spark (GB10, 48 SMs), printed with the engine commit used. This repository's own on-box record is limited to the fetch, verify, build, start and one wire test under first_start."
+  author_gb10_2k_64k:
+    source: "the card's 2K-64K throughput section and speed-bench/gb10_spark_ernie55_hvq_0b44e7d8_dspark2.csv at engine 0b44e7d8, two DSpark proposals, 64 greedy tokens per frontier, 2,048-row chunks, incremental frontiers"
+    mean_prefill_tps: 1169.98
+    mean_decode_tps: 22.96
+    history: { pr165_prefill: 1027.36, pr165_decode: 20.48, pr167_prefill: 1166.07, pr167_decode: 22.70, pr168_prefill: 1169.98, pr168_decode: 22.96 }
+    frontiers:
+      - { tokens: 2048, prefill: 1042.64, decode: 25.77 }
+      - { tokens: 4096, prefill: 1218.94, decode: 21.24 }
+      - { tokens: 8192, prefill: 1212.79, decode: 23.75 }
+      - { tokens: 16384, prefill: 1202.81, decode: 19.59 }
+      - { tokens: 32768, prefill: 1181.88, decode: 24.01 }
+      - { tokens: 65536, prefill: 1160.81, decode: 23.40 }
+    note: "A frontier's decode rate follows how many proposals its continuation accepts, so frontiers differ more than builds. Plain decode averaged 19.92-19.91 tok/s and did not move with the prefill work."
+  author_dspark:
+    cold_2k_128_outputs: { plain: 20.18, two_proposals: 23.67, three_proposals_previous_build: 21.35 }
+    four_short_chats: { plain: 16.83, two: 22.13, three: 20.03 }
+    sampled: { temperature: 0.8, top_p: 0.95, plain: 16.30, automatic: 21.55 }
+    acceptance: { depth_2: 2.23, depth_3: 2.59, depth_5: 3.17, depth_7: 3.45, unit: "target tokens accepted per verify, anchor included" }
+  author_long_context:
+    retrieval: "a cold 1,048,512-token HTTP prompt returned the planted six-digit code; the code sat near token 349,493"
+    prefill_tps: 284.9
+    first_token_s: 3681.2
+    host_memory_floor_gib: 13.15
+    two_target_banks: "two fresh target-only servers returned the code from 65,536-token prompts at 584.4 and 584.9 tok/s, zero cached tokens"
+    note: "The later r4 round measured 566.6 prefill tok/s on a fresh serial server at 1,048,512 tokens, so the 284.9 figure is the DSpark automatic-mode run, not the target-only ceiling."
+  author_serving:
+    http: "18 common chat and tool cases across Chat Completions, Messages and Responses, buffered and streamed, including the client's result turn; a separate streamed reasoning request also passed"
+    teacher_forced: "320 positions: the original FP8 teacher measured mean next-token NLL 2.9685, the runtime 2.9313"
+    long_context_arithmetic: "64 new passage tokens per frontier at 32K and 64K exercised long-context arithmetic"
+    disk_restore: "a fresh serial server restored 360 of 391 prompt tokens from disk on its first request"
+  first_start:
+    date: "2026-12-02"
+    hardware: "gx10-e1d2, GB10, 121.6 GiB unified"
+    model_path: "/mnt/models/ernie55-flash-preview-vq-gguf"
+    engine: "0b44e7d8, make cuda-spark, CUDA 13.0.88, Rust 1.100.0"
+    fetch: "60 files in 3m32s; 48 payload parts plus 9 metadata files"
+    verify: "48/48 payload digests and the seven metadata digests, 53s on the NVMe root; 226s after the move to /mnt/models"
+    build_s: 306
+    check_config: "passed in 24s; total 116,961,919,744 bytes (108.929 GiB), per_bank 5,685,076,992, mtp_state 12,315,648, scratch 2,146,551,808"
+    ready_nvme_s: 55
+    ready_mnt_models_s: 260
+    models_endpoint: "id ernie, context_length 1,048,576, max_completion_tokens 393,216, tools supported"
+    wire_test: { prompt_tokens: 32, completion_tokens: 12, content: "OK", ttft_ms: 961.6, prefill_tok_s: 38.7, decode_tok_s: 17.2, tok_per_step: 2.00 }
+    wire_test_note: "a 32-token wire test, not a benchmark; earlier runs on the NVMe root measured 23.7 and 25.7 decode tok/s"
+    mem_available_after_load_mb: 9711
+    warnings: "ctx_unqualified (the qualification table records 4096) and prompt_bound; the native 1M is configured but a 1M request has not been repeated here"
+  fidelity:
+    source: "teacher-forced against the original checkpoint's reference forward (BF16 math on the exactly dequantized FP8 weights, FP32 routers and logits, written from the official vLLM-ERNIE plugin), held-out set of 24 cases and 115,712 tokens"
+    generated_positions: { positions: 15585, hvq_kl: 0.0195, hvq_top1: "95.0%", vq_kl: 0.0261, vq_top1: "94.6%", fp8_kv_kl: 0.0199, fp8_kv_top1: "95.1%" }
+    all_positions: { positions: 115688, hvq_kl: 0.2630, hvq_top1: "88.8%", vq_kl: 0.3029, vq_top1: "88.4%", fp8_kv_kl: 0.2645, fp8_kv_top1: "88.6%" }
+    regions_hvq: "WikiText-2 0.421 / 77.8 percent; web 0.116 / 86.6; math 0.134 / 88.4; code 0.047 / 96.3; chats 0.058 / 93.7; tool calls, SWE and competitive programming 0.968 / 76.8; long documents 0.240 / 90.9"
+    expert_error: "relative output error under H, mean over the 42 backbone layers: gate/up 0.0238 and down 0.0322 with R13+8, against 0.0576 and 0.0906 with the 13-bit stage alone; plain weight MSE 0.0806 and 0.0651"
+    feedback_gain: "on the 21 layers scored both ways, gate/up 0.1282 -> 0.0597 and down 0.1147 -> 0.0926; plain weight error rises under hVQ because it is traded for output error"
+    draft_agreement: "mean 1.52 tokens against 1.54 for the original; position 1 62.2 percent against 62.6, position 2 35.5 against 35.8, position 3 21.8 against 22.1, position 4 13.7 against 14.1, position 5 9.1 against 9.4, position 6 5.9 against 6.2, position 7 3.9 against 4.0"
+  calibration:
+    tokens: 3833305
+    rows: 883
+    mix: "agentic (SWE, competitive programming, tool calling) 21.7 percent; English chat 16.8; Korean/Chinese/multilingual chat 9.2/8.4/7.3; code repositories 9.5; web text in ten languages 26.9"
+    long_rows: "68 percent of tokens in rows of 4,096 or more, 31 percent in 16K-56K rows"
+    held_out: "24 cases, 115,712 tokens, reserved first"
+    expert_coverage: "of 21,504 backbone experts, one received no calibration token (layer 20) and 42 fewer than 1,000; the median of the per-layer minima is 2,105. The median expert saw 23,606-32,173 tokens, the least-routed 0-2,727, shrunk with a 4,096-token prior."
+    drafter: "the three DSpark blocks were calibrated on their own draft passes: 1.39M draft tokens, 7-token blocks after every second position of 400K calibration tokens"
+
+specs:
+  base_model: "ERNIE 5.5 Flash Preview, Baidu's post-trained 280B-A14B MoE"
+  architecture: "43 layers: layer 0 a dense SiTU-GLU FFN, layers 1-42 multi-router latent MoE. Hidden 4,096, mHC x4. 37 HCA layers with a 128-token window and one compressed entry per 128 tokens; 6 MLA + DSA layers (7, 14, 21, 28, 35, 42) with a 64-head lightning indexer selecting 2,048 tokens beside the window. 512 routed experts top-10 plus one shared, SiTU-GLU 2,048 -> 2,048 in a 2,048-d latent. MultiMax head, vocabulary 201,216."
+  routed_experts: "8-dimensional VQ, one E4M3 codebook per layer shared by all 512 experts and by gate/up/down, one F16 gain per row. 13-bit K=8,192 plus an 8-bit residual K=256 on all 42 MoE layers: 2.63 bits per weight."
+  body: "Q8_0 for every matrix read per token (attention, latent, shared experts, dense FFN, output head); routers, compressor, indexer key/weight projections and FlashIndexer gates BF16; biases, per-expert scales, norms, sinks, ape, VHA factors and mHC mixers at source precision."
+  drafter: "DSpark: three window-attention MoE blocks (model.mtp.0-2) with 512 routed experts each, 19.3B weights in the backbone's R13+8 format; a feature projection over the target layer ids 40-42 in config.json, a rank-256 Markov head and a confidence head; block matrices and heads Q8_0."
+  embedding: "BF16 token table in its own part, 8,192 bytes per token; the engine copies it resident after the weights bind."
+  context: 1048576
+  hardware: "NVIDIA DGX Spark / ASUS Ascent GX10 (GB10, SM121, aarch64, 121.6 GiB unified)"
+  runtime_host: "ds4-server (Rust) from ds4-dfm-rs; the engine's ERNIE family led by PR #162"
+  quantization_lineage: "the 282 GB FP8 checkpoint becomes 107.0 GB of GGUF parts. hVQ uses H = D^(1/2) ((1-t) I + t R) D^(1/2) with t = 1, damping 0, a 4,096-token shrink toward the layer mean for gate/up and toward the identity for down. The 8-column blocks of a row are assigned in order and each block's error is fed into the targets of the blocks after it."
+
+limits:
+  - "Lossy at 2.6 bits per routed-expert weight. Long free generation, agentic runs and 1M-token retrieval are not measured by the teacher-forced comparison."
+  - "The teacher is the official vLLM-ERNIE plugin's reference forward, not a matched per-layer comparison with the original vLLM kernels; validation used perplexity and draft agreement."
+  - "The source was trained with W4A8 quantization-aware experts and is served by Baidu with MXFP4 experts; this conversion starts from the FP8 edition and runs BF16 activations."
+  - "hVQ is fitted to a calibration mix of two thirds chat and agentic text. Against plain VQ it is ahead at generated positions and behind on raw documents; a different domain mix would move both."
+  - "t, damping and the 4,096-token shrink were taken from the DeepSeek-V4.1 pilot, not swept on this model. The second moments come from half the calibration set per layer."
+  - "Not built here: a Q4_K speed body and MXFP4 indexer keys. The design leaves both open."
+  - "One ds4 model at a time: the engine takes a single global lock, so this artifact and the other recipes here cannot both be resident."
+  - "The custom GVQ1 format needs ds4-dfm-rs; llama.cpp, Ollama and Transformers cannot read it."
+  - "The native 1,048,576-token prompt is not interactive: the author's cold retrieval prefilled at 284.9 tok/s and took 3,681.2 s to the first token."
+  - "The 0b44e7d8 build's qualification table records only a 4,096-token context, so --check-config and start print ctx_unqualified and prompt_bound warnings even though config.json and /v1/models report 1,048,576. The author's 1M retrieval ran on his build; this box has not repeated a 1M request."
+  - "The on-box wire test is 32 prompt tokens and 12 completion tokens. It proves the API and the drafter path, not a throughput or long-context figure."
+  - "Two banks use the target alone. DSpark is a serial-lane feature; --max-seqs 2 turns it off."
+  - "The card's quick start and its speed table pin different engine commits. This launcher pins 0b44e7d8, the build behind the speed table; a build without it serves the artifact at the older rates."
+
+notes:
+  - "The release is a directory. Do not rename parts, merge them into a split GGUF, or leave another release's .gguf in it: release.json allows only the declared names, and every part shares a numeric shape with its siblings, so only the digest identifies it."
+  - "All 48 parts live on the NVMe root by default. On the reference box the measured /mnt/models USB link reads at 63.7 MB/s, which is about 28 minutes for this directory before hashing and the device copy; the NVMe root measured 2.8 GB/s. Re-measure the volume at rest before treating the USB figure as permanent."
+  - "The engine hashes the selected parts at each process start and reuses the verdict for files with unchanged metadata. The launcher's verify record is a separate, explicit proof before the first start; it is not a substitute for the engine's own load check."
+  - "The served model id is ernie. An open-grok entry's model field must carry that id, not the repository or section name."
+  - "Thinking is on by default in the chat protocol, with reasoning_effort low/medium/high. The server returns reasoning in reasoning_content and a parsed function request in tool_calls; a tool result goes back as a tool message with the call ID."
+  - "generation_config.json ships temperature 1.0, top_p 0.95 and do_sample true. Send sampling explicitly if the client would otherwise impose its own values."
+  - "The launcher sets DS4_ERNIE55_PREFILL_CHUNK=2048, the row capacity the card's memory quote and speed sweep use. Lower values shrink the quote; the engine accepts 1-2048."
+  - "Disk KV stores restorable session snapshots, not the live cache. The live HCA, DSA and MLA state stays resident in GPU-accessible memory."
+
+client:
+  open_grok_slug: ernie-5.5-flash-preview-vq
+  served_model_id: ernie
+  base_url: "http://<spark-ip>:8016/v1"
+  api_backend: chat_completions
+  context_window: 1048576
+  max_completion_tokens: 32768
+  temperature: 1.0
+  top_p: 0.95
+  supports_images: false
+  supports_tool_result_images: false
+  supports_reasoning_effort: true
+  reasoning_effort: high
+  note: "The client cap and effort are this repository's defaults, not the card's. The model has no vision tower. The server's --model-id is ernie, so the config entry's model field must be ernie; the section name is free. Replace <spark-ip> with the Spark's LAN address."
+  config_toml: |
+    [model."ernie-5.5-flash-preview-vq"]
+    model = "ernie"
+    name = "ERNIE 5.5 Flash Preview VQ (DS4 Spark)"
+    description = "Baekpica ERNIE-5.5-Flash-Preview-VQ on the Spark, port 8016: hVQ R13+8 on all 42 MoE layers (2.63 bits per routed-expert weight), 1,048,576 context, three DSpark draft blocks. Generated-position KL 0.019 and same top-1 95.0 percent on the author's GB10."
+    base_url = "http://<spark-ip>:8016/v1"
+    api_backend = "chat_completions"
+    api_key = "dummy"
+    context_window = 1048576
+    max_completion_tokens = 32768
+    supports_images = false
+    supports_reasoning_effort = true
+    reasoning_effort = "high"
+    inference_idle_timeout_secs = 3600
