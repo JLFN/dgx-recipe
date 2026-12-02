@@ -228,10 +228,13 @@ kv_bank_bytes() {   # $1 ctx, $2 bf16|fp8, $3 chunk
 # nvidia-smi reports N/A, so the engine's own view is the only one that counts.
 probe_facts() {
     [ -x "$SERVER_BIN" ] || return 1
+    local -a mtp=()
+    [ -n "$MTP" ] && mtp=(--mtp "$MTP" --mtp-draft "$MTP_DRAFT" --mtp-mode on --cont-width 0)
     env DS4_CUDA_COPY_MODEL=1 DS4_GEMMA4_RESIDENT=1 DS4_GEMMA4_FULL_KV=bf16 \
         DS4_GEMMA4_PREFILL_CHUNK="$PREFILL" $FAST_ENVS \
         "$SERVER_BIN" -m "$MODEL_DIR" --cuda -c 8192 --max-seqs 1 \
-        --host 127.0.0.1 --port "$PORT" --model-id "$MODEL_ID" --check-config \
+        --host 127.0.0.1 --port "$PORT" --model-id "$MODEL_ID" \
+        "${mtp[@]}" --check-config \
         >"$TMP/probe.json" 2>"$TMP/probe.report" || return 1
     P_WEIGHTS=$(jq -r '.quote.shared_weights' "$TMP/probe.json" 2>/dev/null)
     P_SCRATCH=$(jq -r '.quote.scratch' "$TMP/probe.json" 2>/dev/null)
@@ -357,7 +360,7 @@ cmd_preflight() {
         ss -ltn 2>/dev/null | awk -v p=":$PORT\$" '$4 ~ p {print}' | grep -q . \
             && warn "port $PORT is already listening" || say "port:        $PORT is free"
     fi
-    local owners; owners=$(pgrep -af "ds4-server" | grep -v "$$" || true)
+    local owners; owners=$(pgrep -ax ds4-server | grep -v "$$" || true)
     if [ -n "$owners" ]; then
         warn "another ds4-server is running (the engine takes a single global lock):"
         printf '%s\n' "$owners" | sed 's/^/             /' >&2
@@ -488,14 +491,16 @@ cmd_check() {
     [ -x "$SERVER_BIN" ] || die "no executable at $SERVER_BIN; run: build"
     refuse_host_lanes
     local json="$MODEL_DIR/check.json" report="$MODEL_DIR/check.report" rc=0
-    local -a lane=()
+    local -a lane=() mtp=()
     while IFS= read -r x; do [ -n "$x" ] && lane+=("$x"); done < <(lane_env)
+    [ -n "$MTP" ] && mtp=(--mtp "$MTP" --mtp-draft "$MTP_DRAFT" --mtp-mode on --cont-width 0)
     # shellcheck disable=SC2086
     env DS4_CUDA_COPY_MODEL=1 "${lane[@]}" $FAST_ENVS \
         "$SERVER_BIN" -m "$MODEL_DIR" --cuda -c "$CTX" --max-seqs "$MAX_SEQS" \
         --host 127.0.0.1 --port "$PORT" --model-id "$MODEL_ID" \
         ${KV_DISK_DIR:+--kv-disk-dir "$KV_DISK_DIR" --kv-disk-space "$KV_DISK_SPACE"} \
         $([ "$SSD" = "1" ] && printf -- '--ssd-streaming --ssd-streaming-cache-experts %s' "$SSD_CACHE") \
+        "${mtp[@]}" \
         --check-config >"$json" 2>"$report" || rc=$?
     sed 's/^/  /' "$report"
     [ "$rc" = 0 ] || { say "the engine refused the plan (exit $rc); JSON in $json"; return 1; }
@@ -549,7 +554,7 @@ cmd_start() {
     [ -x "$SERVER_BIN" ] || die "no executable at $SERVER_BIN; run: build"
     need curl
     alive && die "already running (pid $(cat "$PIDF")); stop it first"
-    local owners; owners=$(pgrep -af "ds4-server" | grep -v "$$" || true)
+    local owners; owners=$(pgrep -ax ds4-server | grep -v "$$" || true)
     if [ -n "$owners" ] && [ "$ALLOW_SHARED" != 1 ]; then
         printf 'gemma4: another ds4 model is running:\n%s\n' "$owners" >&2
         die "stop it first (one model lock), or set ALLOW_SHARED=1"
@@ -561,7 +566,7 @@ cmd_start() {
                    --mem-floor-gb 2 --prefix-reuse auto)
     [ -n "$KV_DISK_DIR" ] && args+=(--kv-disk-dir "$KV_DISK_DIR" --kv-disk-space "$KV_DISK_SPACE")
     [ "$SSD" = "1" ] && args+=(--ssd-streaming --ssd-streaming-cache-experts "$SSD_CACHE")
-    [ -n "$MTP" ] && args+=(--mtp "$MTP" --mtp-draft "$MTP_DRAFT" --mtp-mode on)
+    [ -n "$MTP" ] && args+=(--mtp "$MTP" --mtp-draft "$MTP_DRAFT" --mtp-mode on --cont-width 0)
     say "starting ds4-server on $HOST_ADDR:$PORT (ctx $CTX)"
     say "  lane:    $(lane_name)"
     say "  release: $MODEL_DIR ($(human "$PAYLOAD_BYTES"); trunk $(human "$TRUNK_BYTES") copied to the device)"
@@ -625,6 +630,11 @@ cmd_status() {
     say "memory:      $(avail_mb) MB available of $(total_mb) MB"
     say "release:     $(parts_present)/$PARTS parts in $MODEL_DIR"
     say "verified:    $(record_matches && echo 'yes - record matches the bytes' || echo 'no - run verify')"
+    if [ -n "$MTP" ]; then
+        say "mtp:         draft $MTP_DRAFT on the serial lane ($MTP)"
+    else
+        say "mtp:         off"
+    fi
     if curl -fsS --max-time 3 "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | head -c 300; then
         say ""; say "endpoint:    answering on port $PORT"
     else
@@ -664,6 +674,11 @@ cmd_plan() {
     say "release:     $MODEL_DIR ($(parts_present)/$PARTS parts, $(human "$PAYLOAD_BYTES") complete)"
     say "engine:      $ENGINE_SRC at $(git -C "$ENGINE_SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     say "lane:        $(lane_name), one serial sequence, ctx $CTX, kv $KV, port $PORT"
+    if [ -n "$MTP" ]; then
+        say "mtp:         draft $MTP_DRAFT on the serial lane ($MTP)"
+    else
+        say "mtp:         off"
+    fi
     say "prefill:     $PREFILL rows per forward; span ${SPLIT_SPAN:-the binary default (64)}"
     say "model id:    $MODEL_ID"
     say "reference:   1,086.7 prefill / 33.96 gen tok/s at 13,447; 35.72 at the shipped span 64"
