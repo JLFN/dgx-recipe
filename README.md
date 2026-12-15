@@ -4,7 +4,7 @@ Custom inference recipes for the NVIDIA DGX Spark (GB10, SM121, aarch64, 121.6 G
 unified memory). One recipe per directory entry, each one carrying the exact
 artifact list, the launcher, and the measured evidence behind its settings.
 
-Fourteen artifacts are covered, each with a contract, a runbook and a launcher:
+Fifteen artifacts are covered, each with a contract, a runbook and a launcher:
 
 | Artifact | Size | Context | Port | State |
 |---|---|---:|---:|---|
@@ -20,8 +20,9 @@ Fourteen artifacts are covered, each with a contract, a runbook and a launcher:
 | MiMo-V2.6-Flash UNCENSORED VQ (309B MoE, 15B active, 53 parts) | 98.52 GB | 1,048,576 (one serial lane) | 8012 | Fetched on the Spark 2026-10-31 into a loose directory; not yet laid out, verified, loaded or timed |
 | Gemma-4 26B A4B VQ (R13+8, `gemma4_vq`) | 9.95 GiB | 262,144 (two banks) | 8013 | Loaded and serving here 2026-11-07 on the two-bank lane; its speed figures are the artifact card's, measured outside this box's clock policy |
 | Gemma-4 26B A4B hVQ (13-bit, `gemma4_vq`) | 7.29 GiB | 262,144 (one serial lane) | 8015 | The hVQ refit of the VQ release; the launcher chooses 128K or 256K, BF16 or FP8 full-layer rows, keeps disk KV, and runs MTP draft 2 on the serial lane. Records on this Spark: 2K-128K BF16/FP8, 2K-16K FP8 and the native-262K prefill |
-| DeepSeek-V4.1-Flash-1017 hVQ (VQ experts refit with error feedback) | 317.6 GB | 1,048,576 | 8014 | Not fetched here. The author measured this artifact on his own GB10: KL 0.247 against 0.302 for VQ, prefill 1,662 tok/s median after PR #147/#149, decode 32.5 |
+| DeepSeek-V4.1-Flash-1017 hVQ (VQ experts refit with error feedback) | 317.6 GB | 1,048,576 | 8014 | Fetched and verified on the Spark 2026-11-13 (verification record and KV checkpoints present); the model artifacts were removed 2026-12-14 to make room for 1214. The author measured this artifact on his own GB10: KL 0.247 against 0.302 for VQ, prefill 1,662 tok/s median after PR #147/#149, decode 32.5 |
 | ERNIE 5.5 Flash Preview VQ (280B-A14B, R13+8 hVQ, DSpark drafter) | 107.0 GB | 1,048,576 | 8016 | Fetched, verified, built and serving here 2026-12-02, release on `/mnt/models`; verify 226s and cold start 260s, decode unchanged. First wire test 17.2-25.7 decode tok/s with two DSpark proposals. The engine warns its 4K qualification table does not cover the native 1M; a 1M request has not been repeated |
+| DeepSeek-V4.1-Flash-1214 VQ (hVQ recipe, 40-part base, 1214 Engram) | 317.6 GB | 1,048,576 | 8017 | Payload published on the Hub 2026-12-15 at `bf762e52`; fetched on the Spark 2026-12-15 (40 parts, vision sidecar, both Engram tables), not yet assembled, verified or loaded |
 
 The path each launcher uses follows one rule, measured rather than assumed: the
 base GGUF is read once at load and then stays resident, so it can sit on the roomy
@@ -77,7 +78,8 @@ deployment, 8003 Qwen3.8, 8005 Bonsai, 8006 YoungAi V4.1, 8007 GLM-5.3 VQ, 8008
 YoungAi DeepSeek V4.1 Flash 1017, 8009 GLM-5.3 Uncensored VQ, 8010 DeepSeek
 V4.1-Flash-1017 Uncensored VQ, 8011 MiniMax-M3.1-Flash VQ, 8012 MiMo-V2.6-Flash UNCENSORED VQ,
 8013 Gemma-4 26B A4B VQ, 8014 DeepSeek-V4.1-Flash-1017 hVQ,
-8015 Gemma-4 26B A4B hVQ, 8016 ERNIE 5.5 Flash Preview VQ
+8015 Gemma-4 26B A4B hVQ, 8016 ERNIE 5.5 Flash Preview VQ,
+8017 DeepSeek-V4.1-Flash-1214 VQ
 and 8090 MiniMax-H3 video. Only one ds4 model can be resident at a time whatever the port says,
 because the engine takes a single global lock; MiniMax-H3 is a separate process
 tree over the same GPU, so it is one job at a time by the same reasoning, not by
@@ -528,9 +530,58 @@ placement rule holds the same way it does for the other DeepSeek recipes: the ba
 on the roomy volume, the tables and the sidecar on the NVMe, where a running server
 reads them.
 
+On 2026-12-14 the 1017 model artifacts on the Spark were removed on operator
+request to make room for the 1214 release: `/mnt/models/ds41-1017`,
+`/mnt/models/ds41-1017-hvq`, `$HOME/models/ds41-1017-hvq`,
+`$HOME/models/ds41-1017-unc`, `$HOME/models/ds41-1017-engram` and the 1017
+server logs. The code and history remain; `/mnt/models` went from 478 GB to
+595 GB free and `$HOME` from 198 GB to 392 GB free.
+
 - Recipe contract: [`recipes/ds41-1017-hvq.yaml`](recipes/ds41-1017-hvq.yaml)
 - Runbook: [`runbooks/ds41-1017-hvq.md`](runbooks/ds41-1017-hvq.md)
 - Launcher: [`scripts/install-ds41-1017-hvq.sh`](scripts/install-ds41-1017-hvq.sh)
+
+## DeepSeek-V4.1-Flash-1214 VQ, the 1017 hVQ recipe on the December checkpoint
+
+1214 is DeepSeek's December 14 update to V4.1 Flash and keeps 1017's architecture:
+the card states `config.json`, the tokenizer and DeepSeek's reference
+`inference/` code are byte-identical, while all 48 weight shards changed, both
+Engram tables included. Baekpica converts it with the 1017 hVQ recipe end to end
+in one pass: YoungAi's `vq8sh14-q4k-mtpnative` VQ base, then calibration-weighted
+iVQ codebooks, then hVQ error feedback through each expert's input correlation
+(`t = 1`, damping 0, 4,096-token scalar shrink), with layers 0-13 at 13-bit
+K=8192 and layers 14-39 at 12-bit K=4096. The card states the layout, size and
+runtime are the 1017 releases' and that the same kernels run on the same bytes
+per token.
+
+The payload published on 2026-12-15 at `bf762e52`: the 40 base parts and the
+vision sidecar landed in `0633664`, then `SHA256SUMS` (44 entries), the card and
+the tools in `bf762e52`. The launcher resolves the latest Hub head with a
+complete manifest (falling back to the pin `bf762e52`), reads the base and
+vision digests from that `SHA256SUMS`, pins the two 1214 Engram digests
+(`d2f2b00b…` and `56f2a0e3…`) and refuses the 1017 and V4.1 tables by name.
+`download` and `update` compare the upstream manifest with the local copy and
+replace only files whose digests changed, so a later upload is picked up without
+re-downloading unchanged parts. The Hugging Face CLI nests the Engram tables at
+`deepseek-engram/deepseek-engram/`; the launcher moves them up after the fetch.
+
+On the Spark the fetch completed on 2026-12-15: 40/40 parts in
+`/mnt/models/ds41-1214-vq`, the vision sidecar and both Engram tables in
+`$HOME/models/ds41-1214-vq`, size-checked by update. They are not yet assembled,
+verified or loaded. Port 8017.
+
+The model's own numbers on the card are DeepSeek's original-checkpoint
+benchmarks (1214 against 1017: Terminal-Bench 4.1 61.1 against 39.2, SWE-sweep
+13.1 against 4.9, OSWorld V2.1 83.3 against 74.9); the card's speed section is
+explicitly the 1017 hVQ measurement, not 1214, and its conversion fidelity is
+still to be posted. The trap is the same one 1017 taught, with a new byte value:
+the 1214 Engram shards have the same names and sizes as 1017's and must not be
+mixed with the old tables or the 1017 vision sidecar.
+
+- Contract: [`recipes/ds41-1214-vq.yaml`](recipes/ds41-1214-vq.yaml)
+- Runbook: [`runbooks/ds41-1214-vq.md`](runbooks/ds41-1214-vq.md)
+- Launcher: [`scripts/start-ds41-1214.sh`](scripts/start-ds41-1214.sh)
+- Artifact: [`Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF`](https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF) at `bf762e52`
 
 ## ERNIE 5.5 Flash Preview VQ, a 280B-A14B MoE at 2.63 bits
 

@@ -1,0 +1,236 @@
+recipe_version: "4"
+name: ds41-1214-vq
+description: "Baekpica's DeepSeek-V4.1-Flash-1214 VQ release for the DGX Spark, converted with the 1017 hVQ recipe end to end: YoungAi's vq8sh14-q4k-mtpnative VQ base, then calibration-weighted codebooks (iVQ), then GPTQ-style error feedback through each expert's input correlation (hVQ). The card states the layout, size and runtime are the 1017 releases' (40 byte-range parts assemble into one 113.56 GB base carrying the three-tower DSpark drafter, one vision sidecar, and the two 1214 Engram tables in deepseek-engram/), with the routed experts at about 1.6 bits per weight. Served by ds4-dfm-rs at the native 1,048,576-token context on port 8017. STATUS 2026-12-15: the payload is published at revision bf762e520282a34c64be67432441b00fc9a6ed16 (40 GGUF parts, vision sidecar, SHA256SUMS and docs). The reference Spark fetched the 40 parts, vision sidecar and both 1214 Engram tables on 2026-12-15; they are not yet assembled, verified or loaded."
+model: /mnt/models/ds41-1214-vq/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf
+model_layout: assembled-from-parts
+runtime: ds4-cuda
+engine_repo: https://github.com/Baekpica/ds4-dfm-rs
+engine_version: "main; the 1214 card names no new engine commit. It keeps the 1017 tensor names, shapes, types and byte layout; the 1017 hVQ serving check ran 502019da and its 2K-64K speed table ran 58738c04 (PR #147 and #149, the tensor-core VQ prefill). An older engine serves the file at the old speed."
+build: make cuda-spark
+context: 1048576
+
+# The drafter is embedded in the base, so no --mtp path exists; --mtp-mode only
+# chooses the mode, and `auto` is the card's 1017 default. YoungAi's finding that
+# this weight recipe under-weights stop decisions still applies, so the server
+# defaults to non-thinking mode. The 1214 card's quick start passes
+# --mem-budget-mb 110000. The kill switches below are from the 1017 card and are
+# not set here.
+env: {}
+env_documented_only:
+  DS4_DS41_VQ_FP8: "0 restores the pre-#147 routed-expert kernel; the 1017 card names it as a kill switch, the launcher does not set it"
+  DS4_DS41_Q4P: "0 restores the pre-#147 q4_K projection kernel; the 1017 card names it as a kill switch, the launcher does not set it"
+
+metadata:
+  author: "${USER}"
+  maintainer: "${USER}"
+  created: "2026-12-14"
+  updated: "2026-12-15"
+  tags:
+    - deepseek
+    - deepseek-v4.1
+    - deepseek-v4.1-flash-1214
+    - vq
+    - ivq
+    - hvq
+    - vector-quantization
+    - error-feedback
+    - gptq
+    - gptvq
+    - hessian
+    - q4k
+    - moe
+    - mtp
+    - dspark
+    - engram
+    - vision
+    - 1m-context
+    - ds4
+    - cuda
+    - spark
+    - gb10
+  runbook: runbooks/ds41-1214-vq.md
+  launcher: scripts/start-ds41-1214.sh
+  source: https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF
+  revision: bf762e520282a34c64be67432441b00fc9a6ed16
+  published: "the repository was created 2026-12-14T17:44:32Z; the card landed at 17:44:35Z and the two 1214 Engram shards were copied at 18:08:53Z. The payload landed 2026-12-15: commit 06336642515e3e16bded9c3874446785ff5c73aa (hVQ base: 40 parts and the 1214 vision sidecar, 05:46:50Z) and head bf762e520282a34c64be67432441b00fc9a6ed16 (Release: SHA256SUMS, card, recipe, sources, evaluation, licenses and tools, 05:49:58Z)."
+  upstream_model: "deepseek-ai/DeepSeek-V4.1-Flash-1214 at 1589ebaad349c28fa53ee02584ff0b48c1728522"
+  lineage: "The 1017 hVQ recipe end to end: YoungAi's vq8sh14-q4k-mtpnative VQ base (q4_K skeleton, three MTP draft towers, 8-dimensional VQ routed experts with one E4M3 codebook per layer), then iVQ (each expert's input energy per channel weights the codebook training and gains), then hVQ (code indices and row gains refit with GPTQ/GPTVQ-style error feedback through the input correlation, t = 1, damping 0, rare-expert shrink 4,096 tokens). Layers 0-13 use 13-bit K=8192, layers 14-39 12-bit K=4096."
+  architecture_note: "1214 has the architecture of 1017: config.json, the tokenizer and DeepSeek's reference inference/ code (model.py, kernel.py, engram.py, vision.py) are byte-identical. All 48 weight shards changed, the two Engram tables included."
+  recipe_author: "DeepSeek-AI for the 1214 weights and reference code; YoungAi (github.com/fodelf/YoungAi) at 7fb26cc for the vq8sh14-q4k-mtpnative recipe, DQVL v3 payload format and base converter; Baekpica for the iVQ/hVQ conversion and ds4-dfm-rs"
+  license: "mit (weights, conversion and the three licence files in the repository); YoungAi's quantization tools MIT with the GGML notice; ds4-dfm-rs calibration tools MIT"
+
+solo_only: true
+cluster_only: false
+min_nodes: 1
+max_nodes: 1
+
+# The base is read once at load and stays resident, so it belongs on the roomy
+# volume; the vision sidecar and the Engram tables are read while the server runs,
+# so they belong on the fastest device. This is the 1017 hVQ split, port 8017.
+defaults:
+  port: 8017
+  host: 0.0.0.0
+  context: 1048576
+  max_tokens: 32768
+  mtp_mode: auto
+  mem_budget_mb: 110000
+  vision: true
+  gguf_dir: /mnt/models/ds41-1214-vq
+  state_dir: $HOME/models/ds41-1214-vq
+  engram_dir: $HOME/models/ds41-1214-vq/deepseek-engram
+  kv_disk_dir: $HOME/models/ds41-1214-vq/kv   # on by default; --no-kv-disk turns it off
+  kv_disk_space_mb: ""   # unset means the engine's own 4096 (DS4_KVSTORE_DEFAULT_MB)
+
+launch: |
+  ./ds4-dfm-rs/ds4-server --cuda \
+      -m "$GGUF_DIR/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf" \
+      --engram-dir "$ENGRAM_DIR" \
+      --vision-gguf "$STATE_DIR/DeepSeek-V4.1-Flash.vision.gguf" \
+      --mtp-mode auto --mem-budget-mb 110000 \
+      --host 0.0.0.0 --port 8017
+
+  # The launcher runs exactly this line:
+  #   bash scripts/start-ds41-1214.sh start
+  # The card's own quick start uses port 8000. Ports 8000 through 8016 are
+  # assigned here, so this artifact takes 8017. No --zchain: the card warns
+  # against mounting sidecars fitted to other weights or releases, and this
+  # artifact ships none.
+  # Test only: add --no-vision to drop the sidecar and the tower with it.
+  # The launcher passes --kv-disk-dir <state_dir>/kv unless --no-kv-disk is
+  # given, and --kv-disk-space-mb when asked:
+  #   --kv-disk-dir "$STATE_DIR/kv" --kv-disk-space-mb 8192
+
+artifacts:
+  repository: "Baekpica/DeepSeek-V4.1-Flash-1214-VQ-GGUF"
+  revision: bf762e520282a34c64be67432441b00fc9a6ed16
+  payload_status: "PUBLISHED 2026-12-15. The Hub listing at bf762e52 has 134 files: the 40 base parts, the vision sidecar, SHA256SUMS (44 entries), the docs and licences, the tools tree and the two deepseek-engram/ shards. The 1214 Engram digests are unchanged from abc7670e and match SHA256SUMS."
+  files_present: 134
+  files_expected: "40 base parts, vision sidecar, two Engram shards, SHA256SUMS, RECIPE.md, EVALUATION.md, SOURCE.md, three licences, docs, tools and assets; the assembled base exists only after assemble"
+  payload_bytes_expected: 317600783016
+  payload_bytes_note: "base + sidecar + both Engram tables, matching the 1017 layout the card states. The published SHA256SUMS and Hub sizes confirm 24 x 2,838,915,986 + 16 x 2,838,915,985 bytes for the parts, 971,066,016 for the vision sidecar and 203,073,077,576 for the two Engram tables. The launcher verifies against SHA256SUMS rather than trusting the sum."
+  base:
+    file: DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf
+    bytes_expected: 113556639424
+    sha256: 31d308793d7cc31f5f9ea7c65cd9c1014cd18cd065461dced917b4f87255bc82
+    parts_expected: 40
+    part_grouping_expected: "24 x 2,838,915,986 bytes (parts 01-24) then 16 x 2,838,915,985 (parts 25-40), appended in order; the 1017 layout and size the card says 1214 keeps"
+    contents: "the model's three DSpark draft towers are inside the base, so no --mtp path exists"
+  vision:
+    file: DeepSeek-V4.1-Flash.vision.gguf
+    bytes_expected: 971066016
+    sha256: 3fa0ebadf524ff7d5d529698bb3d7fd0ccd348c0e90e6812836c5bf5d26c0a70
+  engram:
+    dir: deepseek-engram/
+    files:
+      - { name: model-00047-of-00048.safetensors, bytes: 101535150936, sha256: d2f2b00b1913d0c508acee1c04051c648ce9dcf4e0328702fc5f0ed4d14dc7bf, status: "uploaded at abc7670e, still present at bf762e52; size and LFS oid read from the Hub API on 2026-12-14 and confirmed by SHA256SUMS on 2026-12-15" }
+      - { name: model-00048-of-00048.safetensors, bytes: 101537926640, sha256: 56f2a0e34e77d02ced3a9a25569283b1836dd0480faeb5c26811d9fdb70e9ead, status: "uploaded at abc7670e, still present at bf762e52; size and LFS oid read from the Hub API on 2026-12-14 and confirmed by SHA256SUMS on 2026-12-15" }
+    note: "The 1214 Engram tables, copied unmodified from the 1214 checkpoint. The names and sizes are identical to the 1017 and V4.1 tables and the contents differ: 1017 is 76a05106/9dc51433 and V4.1 is 824db488/976330f4. The card's heading is explicit: Use the 1214 Engram, not the 1017 one. The launcher pins these digests and refuses the old tables by name; it never reuses a 1017 directory."
+  absent: "no domain sidecar (zchain / GR-RB) ships with this artifact; the card warns not to mount sidecars fitted to other weights or releases"
+  docs: "README.md, RECIPE.md, EVALUATION.md, SOURCE.md, SHA256SUMS, one PNG under assets/, three licence files, .gitattributes; any extra tooling is not promised by the card"
+  checksums_file: SHA256SUMS
+  checksum_entries_expected: 44
+  checksum_scope: "the 40 parts, the assembled base, the vision sidecar and both Engram tables; the card's Files table says SHA256SUMS carries the SHA-256 of the assembled base, every part, the vision sidecar and the two Engram shards"
+  verification: "The launcher resolves the latest Hub head carrying a complete SHA256SUMS (fallback pin bf762e52). download and update fetch that manifest, compare digests with the local manifest and remove only superseded files; assemble checks each part against the manifest before appending; verify checks the assembled base, the vision sidecar in full, both Engram tables against the pinned 1214 digests, and writes a record keyed on size and mtime that start requires. sha256sum -c --ignore-missing alone is refused: it exits 0 on a directory where none of the listed files exist (measured 2026-10-18)."
+  selftest: "Ran here on 2026-12-15: 40 part names including part 08, the part sizes adding to 113,556,639,424, the core payload 317,600,783,016, the 1214 Engram digests distinct from the 1017 and V4.1 digests, the resolved SHA256SUMS listing 44 files with all 40 parts and distinct base/vision digests, and the verification record's staleness logic. PASS."
+  on_the_reference_box:
+    state: "1214 fetched 2026-12-15, not yet assembled or verified. /mnt/models/ds41-1214-vq holds the 40 parts; $HOME/models/ds41-1214-vq holds the vision sidecar and the two Engram tables in deepseek-engram/ (moved up from the HF CLI's nested deepseek-engram/deepseek-engram path by the launcher). update reported parts 40/40 and sizes ok. The 1017 paths were removed 2026-12-14."
+    removed_2026_12_14:
+      - "/mnt/models/ds41-1017 (11 GB partial Hugging Face cache)"
+      - "/mnt/models/ds41-1017-hvq (106 GB assembled 1017 hVQ base)"
+      - "$HOME/models/ds41-1017-hvq (194 GB: the 203 GB 1017 Engram tables nested two levels deep, about 3.8 GB of KV checkpoints, logs and the verification record)"
+      - "$HOME/models/ds41-1017-unc (927 MB 1017 vision sidecar and record)"
+      - "$HOME/models/ds41-1017-engram (empty directory)"
+      - "$HOME/models/logs/ds41-1017-server*.log (three logs)"
+    disk_after_removal: "/mnt/models 953G total with 595G free (was 478G); $HOME 916G total with 392G free (was 198G); df over ssh on 2026-12-14"
+    disk_after_fetch: "/mnt/models 953G total with 489G free (464G used); $HOME 916G total with 281G free (589G used); df over ssh on 2026-12-15"
+    fit: "1214 still needs the expected 113.6 GB base plus 2.8 GB assembly slack on /mnt/models and about 204 GB of vision plus Engram tables on $HOME; both volumes fit after the removal."
+
+disk:
+  payload_bytes_expected: 317600783016
+  gguf_volume_needed_expected_bytes: 116394527410    # base plus one part of assembly room
+  fast_volume_needed_expected_bytes: 204044143592    # vision plus both tables
+  default_gguf_dir: /mnt/models/ds41-1214-vq
+  default_state_dir: $HOME/models/ds41-1214-vq
+  note: "Same split as the 1017 hVQ recipe: the read-once base on the roomy volume, the run-time vision sidecar and Engram tables on the fast NVMe. On the reference Spark after the 2026-12-14 removal, /mnt/models has 595 GB free and $HOME has 392 GB free."
+
+kv_disk:
+  flag: "--kv-disk-dir DIR"
+  budget_flag: "--kv-disk-space-mb N"
+  default: "on, at <state_dir>/kv; --no-kv-disk turns it off, and --kv-disk-dir points it elsewhere. The budget is the engine's own 4096 MB (DS4_KVSTORE_DEFAULT_MB) unless --kv-disk-space-mb is given."
+  checkpoints: "K_pre is written after the prefill and before the first token; K_turn is written when the run ends. A restore tries K_turn first and falls through to K_pre."
+  isolation: "the checkpoint's trailer carries the mount digest, so state written by another artifact is never imported"
+  qualification: "the engine's route table marks disk KV qualified for the V4.1 route (docs/deepseek41-flash.md on the engine tree). The 1214 card says the runtime path carries over, but no 1214 session has been started or restored here."
+  preflight: "the launcher asks the engine for --kv-disk-dir only when start will pass it, and checks that the directory is creatable and holds more than the budget; plan and status print the directory, the budget and the free space"
+  suggested: "$HOME/models/ds41-1214-vq/kv, the default, with --kv-disk-space-mb 8192 when long prompts must be kept"
+  unverified_here: "the qualified route and checkpoint behaviour belong to the engine and the 1017 run; neither has been exercised with 1214 files."
+
+budget:
+  measured_here: false
+  card_reference:
+    mem_budget_mb: 110000
+    note: "the 1214 card's quick start passes --mem-budget-mb 110000; no 1214 load has been measured here. The 153 s resident and 10.5 GiB-left figures on the card belong to the 1017 hVQ artifact."
+  resident_base_gib_approx: 106
+  note: "the launcher keeps the 110000 MB budget and refuses to start below 100 GB of available memory"
+
+client:
+  open_grok_slug: deepseek-v4.1-flash-1214-vq
+  base_url: http://192.168.1.91:8017/v1
+  api_backend: chat_completions
+  context_window: 1048576
+  temperature: 1.0
+  top_p: 1.0
+  supports_images: true
+  supports_reasoning_effort: true
+  reasoning_effort: high
+  note: "The card asks for temperature 1.0 and top_p 1.0 sent explicitly, because sampling follows the request. Thinking is opt-in: this weight recipe under-weights stop decisions, so the family defaults to non-thinking. The entry [model.\"deepseek-v4.1-flash-1214-vq\"] is not in ~/.opengrok/config.toml yet; add it before open-grok can select the endpoint."
+
+benchmark:
+  measured_here: false
+  measured_here_note: "The 1214 files are fetched but not assembled, verified, loaded or timed here. The card has not posted 1214 conversion fidelity or Spark speed either."
+  original_model_benchmarks_from_card:
+    source: "DeepSeek's numbers for the original 1214 and 1017 checkpoints, from the 1214 card; these are not measurements of this conversion"
+    terminal_bench_4_1: { model_1214: 61.1, model_1017: 39.2 }
+    terminal_bench_science_0_1: { model_1214: 46.5, model_1017: 11.3 }
+    swe_sweep: { model_1214: 13.1, model_1017: 4.9 }
+    osworld_v2_1_offline_subset: { model_1214: 83.3, model_1017: 74.9 }
+    thu_research_math: { model_1214: 65.7, model_1017: 42.7 }
+  author_spark_speed_1017_hvq_reference:
+    source: "the 1214 card's Speed section, explicitly measured on the 1017 hVQ release, not on these 1214 files"
+    before_commit: 2f7a19e5
+    after_commit: 58738c04257cf630cac42fb57713de2ea103fd8e
+    prefill_range_tok_s: "1291-1757 over the 2K-64K full-prefill sweep"
+    decode_range_tok_s: "30-36 with automatic MTP"
+    note: "The card says 1214 keeps the tensor names, shapes, types and byte layout, so ds4-dfm-rs runs the same kernels on the same number of bytes per token; MTP acceptance depends on the weights and has not been measured on 1214."
+  fidelity:
+    status: "PENDING: the 1017 hVQ card measured generated-position KL 0.247 against 0.296 for iVQ and 0.302 for VQ; the 1214 card says its numbers will be measured the same way on the same held-out set and posted. No 1214 fidelity figure exists yet."
+
+specs:
+  base_model: "DeepSeek-V4.1-Flash-1214, DeepSeek's December 14 V4.1 Flash update"
+  quantization_lineage: "YoungAi's vq8sh14-q4k-mtpnative VQ base; iVQ weights the fit by the diagonal of each expert's input second moment; hVQ uses H_t = D^(1/2) ((1 - t) I + t R) D^(1/2) with t = 1, damping 0 and a 4,096-token shrink, assigning 8-column blocks of a row in order and feeding each block's error into the later blocks' targets through V (H_t = V V^T). The row gain is refit by least squares under H_t and the pass runs once more with the new gains."
+  routed_experts: "40 layers x 384 experts x gate/up/down: every 8 consecutive weights of a row index a per-layer shared E4M3 codebook, with one F16 gain per output row. Layers 0-13 use K=8192 (13-bit), layers 14-39 K=4096 (12-bit), about 1.6 bits per routed-expert weight."
+  calibration: "the 1017 iVQ/hVQ calibration mix (web, math, code, multilingual chat, reasoning, DSML tool calls, SWE, competitive programming, long finance) rebuilt with the same builder, seed and pinned sources, with 1214's tokenizer and encoding.py; t = 1, damping 0 and shrink 4,096 were chosen on 1017 and reused rather than re-selected on 1214"
+  skeleton_quant: "the q4_K skeleton, three MTP draft towers, norms, routers, the vision sidecar and the Engram tables come from the conversion's VQ base step (the card's 'Unchanged by calibration' list); all 48 weight shards changed from 1017"
+  drafter: "the three MTP draft towers are embedded in the base; --mtp-mode off|auto|on controls them"
+  vision: "DeepSeek ViT sidecar built from the 1214 weights; not byte-identical to 1017"
+  declared_context: 1048576
+  runtime_host: "ds4-server (Rust) from ds4-dfm-rs on DGX Spark (CUDA); YoungAi's ds4-server reads the same layout"
+  hardware: "NVIDIA DGX Spark / ASUS Ascent GX10 (GB10, SM121, aarch64, 121.6 GiB unified)"
+  card_limits:
+    - "The custom VQ format needs ds4-dfm-rs or YoungAi's engine; llama.cpp, Ollama and Transformers do not read it."
+    - "The card says the MTP draft towers keep the VQ step's weights-only experts."
+    - "The card repeats YoungAi's report that this weight recipe under-weights stop decisions (</think>, EOS); long thinking segments may fail to close."
+
+limits:
+  - "The 1214 payload is published at bf762e52 and fetched on the Spark 2026-12-15, but it has not been assembled, verified or loaded yet."
+  - "The routed experts are about 1.6 bits per weight. The card calls this an experimental low-bit release; numbers on it will describe teacher-forced fidelity to the original FP4/FP8 model."
+  - "The hVQ setting (t, damping, shrink) was chosen on 1017 and reused on 1214, not re-selected; the card says the calibration statistics are the original model's and feedback corrects each layer on its own."
+  - "No 1214 conversion fidelity or Spark speed measurement exists on the card or here. Its speed section is the 1017 hVQ measurement, and its benchmark table is DeepSeek's original-model numbers."
+  - "The 1214 Engram tables and vision sidecar are not interchangeable with the 1017 or V4.1 files, even though the names are identical and the Engram sizes are the same. Do not share a directory with another release."
+  - "One ds4 model at a time: the engine takes a single global lock, so this artifact and the other recipes here cannot both be resident."
+  - "The source card warns that calibration statistics come from the original model, so each quantized layer sees the original's inputs; this is not an end-to-end fine-tune."
+
+notes:
+  - "On 2026-12-14 the reference Spark's 1017 model artifacts were deleted on operator request: /mnt/models/ds41-1017, /mnt/models/ds41-1017-hvq, $HOME/models/ds41-1017-hvq, $HOME/models/ds41-1017-unc, $HOME/models/ds41-1017-engram and the 1017 server logs. The model files are gone; ~/dgx-recipe on the box still carries the 1017 recipe documents and the untracked 1017 scripts, which are code, not weights."
+  - "The launcher resolves the latest Hub head that carries a complete SHA256SUMS, falling back to the known-good pin bf762e520282a34c64be67432441b00fc9a6ed16. An explicit --revision pins another revision. update fetches a changed manifest and removes only superseded files, so new upstream files are fetched without re-downloading unchanged parts."
+  - "The launcher reads the base and vision digests from the resolved revision's SHA256SUMS and pins the two 1214 Engram digests; it refuses a manifest that does not list the 40 parts, base, vision sidecar and both Engram tables, and refuses the 1017 and V4.1 tables by name."
+  - "Payload arithmetic at the 1017 sizes: 40 parts (24 x 2,838,915,986 + 16 x 2,838,915,985 = 113,556,639,424) + vision 971,066,016 + tables 203,073,077,576 = 317,600,783,016 bytes. The card's 'same layout, size and runtime' statement is the source until the upload confirms it."
